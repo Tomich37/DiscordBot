@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     JSON,
@@ -181,6 +182,16 @@ class RpgPlayer(Base):
     guild_id = Column(BigInteger, primary_key=True)
     user_id = Column(BigInteger, primary_key=True)
     # Состояние персонажа хранится целиком, чтобы сохранять игровые изменения атомарно.
+    state = Column(JSON, nullable=False)
+
+
+class RpgQuest(Base):
+    __tablename__ = "rpg_quests"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    channel_id = Column(BigInteger, primary_key=True)
+    deadline = Column(Float, nullable=True, index=True)
+    # Канал хранит текущую вылазку, включая последний результат.
     state = Column(JSON, nullable=False)
 
 

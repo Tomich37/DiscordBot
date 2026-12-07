@@ -18,9 +18,12 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
             else:
                 executable[f"rpg {name}"] = command
 
-        self.assertEqual(set(executable), {key for _, key in Help._get_help_command_matches(" /RPG ")})
+        suggestions = {key for _, key in Help._get_help_command_matches(" /RPG ")}
+        self.assertLessEqual(len(suggestions), 25)
+        self.assertTrue(suggestions <= executable.keys())
         for key, command in executable.items():
             with self.subTest(key=key):
+                self.assertIn(key, {match for _, match in Help._get_help_command_matches(f"/{key}")})
                 entry = COMMANDS_INFO[key]
                 self.assertEqual([param for param, _ in entry["params"]], [option.name for option in command.body.options])
                 self.assertIsNotNone(entry["example"])

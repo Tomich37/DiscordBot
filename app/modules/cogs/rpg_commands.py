@@ -9,6 +9,7 @@ from app.modules.interaction_response import (
 )
 from app.modules.rpg_help import TUTORIAL_PAGES
 from app.modules.rpg_party import launch_party
+from app.modules.rpg_quest_ui import QuestController
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import launch_trade
 
@@ -33,6 +34,18 @@ def _search_choices(labels: dict[str, str], current: str) -> dict[str, str]:
 class RpgCommands(commands.Cog):
     def __init__(self, bot):
         self.storage = RpgStorage(bot.async_db)
+        self.quest = QuestController(bot, self.storage)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        self.quest.start_polling()
+
+    @commands.Cog.listener()
+    async def on_button_click(self, inter: disnake.MessageInteraction):
+        await self.quest.on_button(inter)
+
+    def cog_unload(self):
+        self.quest.stop_polling()
 
     async def _reply(self, inter, text: str, *, public: bool = False):
         await send_interaction_response(
@@ -250,6 +263,14 @@ class RpgCommands(commands.Cog):
             await self._reply(inter, _NO_CHARACTER)
             return
         await launch_party(inter, self.storage)
+
+    @rpg.sub_command(name="quest", description="Открыть многораундовый квест с боссом")
+    async def rpg_quest(
+        self,
+        inter: disnake.GuildCommandInteraction,
+        new: bool = commands.Param(default=False, description="Начать новый квест, если прошлый завершён"),
+    ):
+        await self.quest.open(inter, new)
 
     @rpg.sub_command(name="leaderboard", description="Показать лучших персонажей сервера")
     async def rpg_leaderboard(self, inter: disnake.GuildCommandInteraction):

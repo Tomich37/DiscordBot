@@ -1,7 +1,11 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import disnake
 
 from app.modules.interaction_response import (
+    InitialResponseUnavailable,
     acknowledge_slash_command,
     get_interaction_command_name,
     send_interaction_response,
@@ -68,6 +72,30 @@ class InteractionResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(interaction.response.done)
         self.assertFalse(interaction.response.ephemeral)
         self.assertEqual(self.bot._deferred_interactions[interaction.id], False)
+
+    async def test_expired_discord_interaction_aborts_before_callback(self) -> None:
+        interaction = FakeInteraction(15)
+        error = disnake.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"),
+            {"code": 10062, "message": "Unknown interaction"},
+        )
+        interaction.response.defer = AsyncMock(side_effect=error)
+        self.bot.logger = Mock()
+        with self.assertRaises(InitialResponseUnavailable):
+            await acknowledge_slash_command(self.bot, interaction, "rpg quest")
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+        self.assertNotIn(interaction.id, self.bot._deferred_interactions)
+        self.bot.logger.warning.assert_called_once()
+
+    async def test_other_discord_not_found_is_not_treated_as_expired_interaction(self) -> None:
+        interaction = FakeInteraction(16)
+        error = disnake.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"),
+            {"code": 10008, "message": "Unknown message"},
+        )
+        interaction.response.defer = AsyncMock(side_effect=error)
+        with self.assertRaises(disnake.NotFound):
+            await acknowledge_slash_command(self.bot, interaction, "rpg quest")
 
     async def test_command_name_is_built_from_real_discord_option_tree(self) -> None:
         interaction = FakeInteraction(10)

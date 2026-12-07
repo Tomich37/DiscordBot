@@ -31,6 +31,13 @@ class RpgPartyTests(unittest.TestCase):
             resolve_party(self.players, {1: "signal", 2: "survey"}, SITUATIONS[0], self.now)
         self.assertEqual(self.players, initial)
 
+    def test_participant_in_quest_cannot_collect_a_quick_party_reward(self):
+        self.players[2]["active_quest_id"] = "boss-quest"
+        initial = deepcopy(self.players)
+        with self.assertRaises(RpgError):
+            resolve_party(self.players, {1: "signal", 2: "survey"}, SITUATIONS[0], self.now)
+        self.assertEqual(self.players, initial)
+
     def test_one_kind_of_task_fails_without_payment(self):
         initial = deepcopy(self.players)
         result = resolve_party(self.players, {1: "signal", 2: "signal"}, SITUATIONS[0], self.now)

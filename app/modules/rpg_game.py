@@ -73,6 +73,7 @@ ENCOUNTERS = (
 REST_INTERVAL = 300
 ABILITY_INTERVAL = 180
 COMPANION_TRIP = 600
+PARTY_COOLDOWN_SECONDS = 300
 
 
 def new_player(name: str, role: str) -> dict:

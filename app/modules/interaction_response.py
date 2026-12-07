@@ -1,3 +1,18 @@
+import logging
+from datetime import datetime, timezone
+from time import monotonic
+
+import disnake
+from disnake.ext import commands
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class InitialResponseUnavailable(commands.CommandError):
+    """Discord закрыл взаимодействие до подтверждения команды."""
+
+
 SLASH_COMMANDS_WITH_CUSTOM_RESPONSE = frozenset({
     "alchemy_combine",
     "anonimuska",
@@ -29,6 +44,7 @@ EPHEMERAL_SLASH_COMMANDS = frozenset({
     "rpg explore",
     "rpg inventory",
     "rpg profile",
+    "rpg quest",
     "rpg recipes",
     "rpg rest",
     "rpg sell",
@@ -92,8 +108,30 @@ async def acknowledge_slash_command(bot, inter, command_name: str) -> None:
         return
 
     ephemeral = command_name in EPHEMERAL_SLASH_COMMANDS
-    await inter.response.defer(ephemeral=ephemeral)
+    logger = getattr(bot, "logger", _LOGGER)
+    if not await defer_interaction(inter, logger, f"/{command_name}", ephemeral=ephemeral):
+        raise InitialResponseUnavailable("Discord не принял подтверждение команды.")
     bot._deferred_interactions[inter.id] = ephemeral
+
+
+async def defer_interaction(inter, logger, action: str, **response_options) -> bool:
+    """Возвращает False, если Discord больше не принимает первое подтверждение."""
+    started = monotonic()
+    created_at = getattr(inter, "created_at", None)
+    age = (datetime.now(timezone.utc) - created_at).total_seconds() if created_at else None
+    try:
+        await inter.response.defer(**response_options)
+    except disnake.NotFound as error:
+        if error.code != 10062:
+            raise
+        logger.warning(
+            "Discord отклонил подтверждение %s (код %s, ID взаимодействия %s, "
+            "возраст до запроса %s, ожидание HTTP %.3f с).",
+            action, error.code, inter.id, f"{age:.3f} с" if age is not None else "неизвестен",
+            monotonic() - started,
+        )
+        return False
+    return True
 
 
 async def send_interaction_response(inter, *args, **kwargs):

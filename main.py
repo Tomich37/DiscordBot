@@ -13,6 +13,7 @@ from app.modules.logger import SetLogs
 from app.modules.async_database import AsyncDatabase
 from app.modules.database import Database
 from app.modules.interaction_response import (
+    InitialResponseUnavailable,
     acknowledge_slash_command,
     clear_deferred_interaction_response,
     get_interaction_command_name,
@@ -395,6 +396,9 @@ class Bot(commands.Bot):
         error: Exception
     ) -> None:
         """Обработчик ошибок для слеш-команд"""
+        if isinstance(error, InitialResponseUnavailable):
+            return
+
         if isinstance(error, commands.MissingPermissions):
             missing_perms = ", ".join(error.missing_permissions)
             self.logger.warning(

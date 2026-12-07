@@ -6,11 +6,11 @@ from random import choice
 import disnake
 
 from app.modules.interaction_response import send_interaction_response
-from app.modules.rpg_game import RpgError, award, hurt
+from app.modules.rpg_game import PARTY_COOLDOWN_SECONDS, RpgError, award, hurt
 
 
 PARTY_LIMIT = 5
-PARTY_COOLDOWN = timedelta(minutes=5)
+PARTY_COOLDOWN = timedelta(seconds=PARTY_COOLDOWN_SECONDS)
 NO_MENTIONS = disnake.AllowedMentions.none()
 ROUTES = {
     "survey": "Разведать путь",
@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 def resolve_party(players, routes, situation, now):
     """Рассчитывает итоги вылазки внутри одной транзакции для всего отряда."""
     for user_id, player in players.items():
+        if player.get("active_quest_id"):
+            raise RpgError(f"<@{user_id}> уже участвует в квесте с боссом.")
         ready_at = player.get("party_ready_at")
         ready_time = datetime.fromisoformat(ready_at) if ready_at else now
         if ready_time > now:
