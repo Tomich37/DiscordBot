@@ -1,0 +1,480 @@
+"""Игровые правила архипелага без зависимости от Discord и базы данных."""
+
+import math
+import random
+import time
+import unicodedata
+from dataclasses import dataclass
+
+
+class RpgError(ValueError):
+    """Действие недоступно при текущем состоянии персонажа."""
+
+
+ROLES = {"guardian": "Хранитель", "scout": "Следопыт", "mystic": "Мистик"}
+APPROACHES = {"force": "Сила", "wit": "Смекалка", "ward": "Оберег"}
+LOCATIONS = {"shore": "Соляной берег", "grove": "Светлая роща", "ruins": "Руины маяка"}
+SLOTS = {"weapon": "Оружие", "armor": "Защита", "charm": "Талисман"}
+ROLE_APPROACH = {"guardian": "force", "scout": "wit", "mystic": "ward"}
+ABILITIES = {
+    "guardian": ("Каменная стойка", "+2 к проверке и −4 к входящему урону при неудаче"),
+    "scout": ("Чутьё проводника", "+4 к проверке и +4 монеты при успехе"),
+    "mystic": ("Зарница", "+2 к проверке и восстановление до 6 здоровья"),
+}
+COMPANIONS = {
+    "otter": ("Речная выдра", "copper"),
+    "tern": ("Пёстрая крачка", "driftwood"),
+    "moth": ("Лунный мотылёк", "glowleaf"),
+}
+
+
+@dataclass(frozen=True)
+class Item:
+    name: str
+    value: int
+    slot: str = ""
+    approach: str = ""
+    power: int = 0
+    heal: int = 0
+
+
+ITEMS = {
+    "salve": Item("Полевая мазь", 8, heal=10),
+    "elixir": Item("Настой зарницы", 18, heal=22),
+    "driftwood": Item("Обломок плавника", 3),
+    "glowleaf": Item("Светолист", 4),
+    "copper": Item("Медный осколок", 5),
+    "beacon_shard": Item("Осколок маяка", 16),
+    "spear": Item("Копьё дозорного", 32, "weapon", "force", 3),
+    "sling": Item("Праща ловчего", 32, "weapon", "wit", 3),
+    "coat": Item("Штормовой плащ", 28, "armor", power=2),
+    "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3),
+    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5),
+    "cache": Item("Опечатанный ларец", 12),
+}
+SHOP = ("salve", "elixir", "spear", "sling", "coat", "lantern")
+RECIPES = {
+    "salve": {"glowleaf": 2},
+    "elixir": {"glowleaf": 2, "copper": 1},
+    "sling": {"driftwood": 3, "glowleaf": 1},
+    "lantern": {"glowleaf": 2, "copper": 3},
+    "tideblade": {"beacon_shard": 2, "copper": 3},
+}
+SITE_LOOT = {
+    "shore": ("driftwood", "copper"),
+    "grove": ("glowleaf", "glowleaf", "driftwood"),
+    "ruins": ("copper", "beacon_shard", "driftwood"),
+}
+ENCOUNTERS = (
+    ("Сорванный бакен мечется между камнями.", {"force": 10, "wit": 8, "ward": 12}),
+    ("Туман отрезал рыбакам путь к пристани.", {"force": 12, "wit": 10, "ward": 8}),
+    ("Шторм грозит унести переправу.", {"force": 8, "wit": 12, "ward": 10}),
+)
+REST_INTERVAL = 300
+ABILITY_INTERVAL = 180
+COMPANION_TRIP = 600
+
+
+def new_player(name: str, role: str) -> dict:
+    """Создаёт персонажа с копией стартового набора."""
+    name = unicodedata.normalize("NFC", " ".join(name.split()))
+    allowed_punctuation = " -’'"
+    if not 2 <= len(name) <= 24 or not any(char.isalpha() for char in name) or any(
+        not (char.isalnum() or char in allowed_punctuation) for char in name
+    ):
+        raise RpgError("Имя должно содержать от 2 до 24 символов. Можно использовать буквы, цифры, пробел, дефис и апостроф.")
+    if role not in ROLES:
+        raise RpgError("Выберите один из доступных классов.")
+
+    max_hp = 32 if role == "guardian" else 26
+    return {
+        "name": name,
+        "role": role,
+        "level": 1,
+        "xp": 0,
+        "hp": max_hp,
+        "max_hp": max_hp,
+        "coins": 14,
+        "inventory": {"salve": 1},
+        "equipment": {},
+        "skill": dict.fromkeys(APPROACHES, 0),
+        "skill_points": 0,
+        "cooldowns": {},
+    }
+
+
+def _xp_required(level: int) -> int:
+    return 40 + (level - 1) * 20
+
+
+def _add_item(player: dict, key: str, quantity: int = 1) -> None:
+    bag = player["inventory"]
+    bag[key] = bag.get(key, 0) + quantity
+
+
+def _remove_item(player: dict, key: str, quantity: int = 1) -> None:
+    bag = player["inventory"]
+    if bag.get(key, 0) < quantity:
+        raise RpgError(f"В сумке не хватает предмета «{ITEMS[key].name}».")
+    bag[key] -= quantity
+    if bag[key] == 0:
+        del bag[key]
+
+
+def award(player: dict, xp: int, coins: int, loot: str | None = None) -> str:
+    """Начисляет награду и применяет все полученные уровни."""
+    player["xp"] += xp
+    player["coins"] += coins
+    result = f"Опыт +{xp}, монеты +{coins}."
+    if loot is not None:
+        _add_item(player, loot)
+        result += f" В сумку добавлено: {ITEMS[loot].name}."
+
+    old_level = player["level"]
+    while player["xp"] >= _xp_required(player["level"]):
+        player["xp"] -= _xp_required(player["level"])
+        player["level"] += 1
+        player["skill_points"] += 1
+        player["max_hp"] += 3
+        player["hp"] += 3
+    if player["level"] > old_level:
+        result += f" Уровень {player['level']}! Доступны очки навыков: {player['skill_points']}."
+    return result
+
+
+def approach_bonus(player: dict, approach: str) -> int:
+    """Считает бонус от класса, навыков и экипировки."""
+    class_bonus = 3 if ROLE_APPROACH[player["role"]] == approach else 0
+    item_bonus = sum(
+        ITEMS[key].power
+        for key in player["equipment"].values()
+        if ITEMS[key].approach == approach
+    )
+    return player["skill"][approach] + class_bonus + item_bonus
+
+
+def hurt(player: dict, amount: int) -> int:
+    """Снижает здоровье с учётом защиты. Возвращает полученный урон."""
+    armor = player["equipment"].get("armor")
+    block = ITEMS[armor].power if armor else 0
+    damage = min(player["hp"], max(0, amount - block))
+    player["hp"] -= damage
+    return damage
+
+
+def _ready(player: dict, key: str, now: float) -> None:
+    remaining = player["cooldowns"].get(key, 0) - now
+    if remaining > 0:
+        raise RpgError(f"Повторить действие можно через {math.ceil(remaining)} сек.")
+
+
+def _health_check(player: dict) -> None:
+    if player["hp"] <= 0:
+        raise RpgError("Здоровье на нуле. Отдохните или восстановите здоровье припасами.")
+
+
+def _adventure(player: dict, approach: str, now: float, rng) -> str:
+    _health_check(player)
+    _ready(player, "journey", now)
+    story, targets = rng.choice(ENCOUNTERS)
+    difficulty = targets[approach] + min(6, (player["level"] - 1) // 2)
+    ability = player.pop("prepared_ability", False)
+    role = player["role"]
+    ability_bonus = (4 if role == "scout" else 2) if ability else 0
+    score = rng.randint(1, 16) + approach_bonus(player, approach) + ability_bonus
+    player["cooldowns"]["journey"] = now + 35
+    if score >= difficulty:
+        loot = "cache" if score - difficulty >= 6 else rng.choice(("driftwood", "glowleaf", "copper"))
+        coins = 12 if ability and role == "scout" else 8
+        outcome = f"Вы справились с помощью подхода «{APPROACHES[approach]}» ({score}/{difficulty})."
+        result = award(player, 16, coins, loot)
+    else:
+        shield = 4 if ability and role == "guardian" else 0
+        damage = hurt(player, rng.randint(5, 10) - shield)
+        outcome = f"Попытка сорвалась ({score}/{difficulty}). Потеряно здоровья: {damage}."
+        result = award(player, 5, 0)
+    if ability:
+        outcome += f" Сработало умение «{ABILITIES[role][0]}»."
+    if ability and role == "mystic":
+        healing = min(6, player["max_hp"] - player["hp"])
+        player["hp"] += healing
+        if healing:
+            result += f" Восстановлено здоровья: {healing}."
+    return f"{story}\n{outcome}\n{result}"
+
+
+def _ability(player: dict, now: float) -> str:
+    _health_check(player)
+    if player.get("prepared_ability"):
+        raise RpgError("Умение уже подготовлено. Оно сработает в следующем одиночном приключении.")
+    _ready(player, "ability", now)
+    player["prepared_ability"] = True
+    player["cooldowns"]["ability"] = now + ABILITY_INTERVAL
+    name, effect = ABILITIES[player["role"]]
+    return f"Подготовлено умение «{name}». В следующем одиночном приключении вы получите {effect}."
+
+
+def _companion_adopt(player: dict, choice: str) -> str:
+    if player.get("companion"):
+        raise RpgError("У персонажа уже есть спутник.")
+    player["companion"] = {"kind": choice, "returns_at": None}
+    return f"Ваш спутник — {COMPANIONS[choice][0]}. Теперь его можно отправлять за припасами."
+
+
+def _companion(player: dict) -> dict:
+    companion = player.get("companion")
+    if companion is None:
+        raise RpgError("Сначала выберите спутника.")
+    return companion
+
+
+def companion_status(player: dict, *, now: float | None = None) -> str:
+    if player.get("companion") is None:
+        return "У персонажа пока нет спутника."
+    now = time.time() if now is None else now
+    companion = player["companion"]
+    name, loot = COMPANIONS[companion["kind"]]
+    returns_at = companion["returns_at"]
+    description = f"Спутник — {name}. Добывает припасы «{ITEMS[loot].name}»."
+    if returns_at is None:
+        return f"{description} Готов отправиться за припасами."
+    remaining = math.ceil(returns_at - now)
+    if remaining <= 0:
+        return f"{description} Уже вернулся. Заберите припасы."
+    minutes, seconds = divmod(remaining, 60)
+    return f"{description} Вернётся через {minutes} мин. {seconds} сек."
+
+
+def _companion_send(player: dict, now: float) -> str:
+    companion = _companion(player)
+    returns_at = companion["returns_at"]
+    if returns_at is not None:
+        if returns_at <= now:
+            raise RpgError("Спутник вернулся. Заберите припасы перед новой вылазкой.")
+        raise RpgError("Спутник уже отправился за припасами.")
+    companion["returns_at"] = now + COMPANION_TRIP
+    return f"Спутник отправился за припасами и вернётся через {COMPANION_TRIP // 60} мин."
+
+
+def _companion_collect(player: dict, now: float) -> str:
+    companion = _companion(player)
+    returns_at = companion["returns_at"]
+    if returns_at is None:
+        raise RpgError("Спутник ещё не отправлялся за припасами.")
+    if returns_at > now:
+        raise RpgError(companion_status(player, now=now))
+    companion["returns_at"] = None
+    _, loot = COMPANIONS[companion["kind"]]
+    _add_item(player, loot, 2)
+    return f"Спутник принёс припасы: {ITEMS[loot].name} ×2."
+
+
+def _explore(player: dict, location: str, now: float, rng) -> str:
+    _health_check(player)
+    _ready(player, "journey", now)
+    player["cooldowns"]["journey"] = now + 35
+    if location == "ruins" and rng.randint(1, 10) <= 3:
+        damage = hurt(player, rng.randint(4, 8))
+        return f"{LOCATIONS[location]}: под ногами осыпались ступени. Потеряно здоровья: {damage}.\n{award(player, 7, 0)}"
+    loot = rng.choice(SITE_LOOT[location])
+    return f"Вы обследовали место «{LOCATIONS[location]}».\n{award(player, 8, 3, loot)}"
+
+
+def _rest(player: dict, now: float) -> str:
+    missing = player["max_hp"] - player["hp"]
+    if missing == 0:
+        raise RpgError("Здоровье уже полное.")
+    # Даже исчерпав обычный отдых, персонаж без здоровья сможет вернуться в игру.
+    if player["hp"] == 0:
+        recovery = max(1, player["max_hp"] // 3)
+    else:
+        _ready(player, "rest", now)
+        recovery = min(missing, (player["max_hp"] + 1) // 2)
+    player["hp"] += recovery
+    player["cooldowns"]["rest"] = now + REST_INTERVAL
+    return f"Привал восстановил {recovery} здоровья. Сейчас {player['hp']}/{player['max_hp']}."
+
+
+def _open_chest(player: dict, rng) -> str:
+    _remove_item(player, "cache")
+    loot = rng.choice(("elixir", "copper", "beacon_shard", "coat", "glowleaf"))
+    return "Печать на ларце снята. " + award(player, 0, 7, loot)
+
+
+def _equip(player: dict, key: str) -> str:
+    item = ITEMS[key]
+    _remove_item(player, key)
+    replaced = player["equipment"].get(item.slot)
+    if replaced:
+        _add_item(player, replaced)
+    player["equipment"][item.slot] = key
+    return f"Экипирован предмет «{item.name}»."
+
+
+def _unequip(player: dict, slot: str) -> str:
+    key = player["equipment"].pop(slot, None)
+    if key is None:
+        raise RpgError("В этой ячейке нет экипировки.")
+    _add_item(player, key)
+    return f"Предмет «{ITEMS[key].name}» возвращён в сумку."
+
+
+def _use(player: dict, key: str) -> str:
+    gain = min(ITEMS[key].heal, player["max_hp"] - player["hp"])
+    if gain <= 0:
+        raise RpgError("Здоровье уже полное.")
+    _remove_item(player, key)
+    player["hp"] += gain
+    return f"Предмет «{ITEMS[key].name}» восстановил {gain} здоровья."
+
+
+def _craft(player: dict, key: str) -> str:
+    recipe = RECIPES[key]
+    missing = [
+        f"{ITEMS[part].name} ×{count - player['inventory'].get(part, 0)}"
+        for part, count in recipe.items()
+        if player["inventory"].get(part, 0) < count
+    ]
+    if missing:
+        raise RpgError(f"Для ремесла не хватает: {', '.join(missing)}.")
+    for part, count in recipe.items():
+        _remove_item(player, part, count)
+    _add_item(player, key)
+    return f"Изготовлен предмет «{ITEMS[key].name}»."
+
+
+def _buy(player: dict, key: str) -> str:
+    item = ITEMS[key]
+    if player["coins"] < item.value:
+        raise RpgError(f"Для покупки нужно {item.value} монет, у вас {player['coins']}.")
+    player["coins"] -= item.value
+    _add_item(player, key)
+    return f"Куплен предмет «{item.name}» за {item.value} монет."
+
+
+def _sell(player: dict, key: str) -> str:
+    item = ITEMS[key]
+    _remove_item(player, key)
+    proceeds = max(1, item.value // 2)
+    player["coins"] += proceeds
+    return f"Предмет «{item.name}» продан. Монеты +{proceeds}."
+
+
+def _train(player: dict, approach: str) -> str:
+    if player["skill_points"] < 1:
+        raise RpgError("Нет свободных очков навыков. Получайте опыт, чтобы повысить уровень.")
+    player["skill_points"] -= 1
+    player["skill"][approach] += 1
+    return f"Навык «{APPROACHES[approach]}» повышен до {player['skill'][approach]}."
+
+
+def choices(action: str) -> dict[str, str]:
+    """Даёт справочник вариантов для параметра команды."""
+    if action in ("adventure", "train"):
+        return APPROACHES.copy()
+    if action == "explore":
+        return LOCATIONS.copy()
+    if action == "unequip":
+        return SLOTS.copy()
+    if action == "companion_adopt":
+        return {key: f"{name} · {ITEMS[item].name}" for key, (name, item) in COMPANIONS.items()}
+    if action == "craft":
+        return {
+            key: f"{ITEMS[key].name} ({', '.join(f'{ITEMS[part].name} ×{count}' for part, count in recipe.items())})"
+            for key, recipe in RECIPES.items()
+        }
+    if action == "buy":
+        return {key: f"{ITEMS[key].name} ({ITEMS[key].value} монет)" for key in SHOP}
+    if action == "sell":
+        return {key: f"{item.name} (+{max(1, item.value // 2)} монет)" for key, item in ITEMS.items()}
+    if action == "equip":
+        return {key: item.name for key, item in ITEMS.items() if item.slot}
+    if action == "use":
+        return {key: f"{item.name} (+{item.heal} здоровья)" for key, item in ITEMS.items() if item.heal}
+    return {}
+
+
+def action_choices(player: dict | None, action: str) -> dict[str, str]:
+    options = choices(action)
+    if player is None:
+        return options
+    if action in ("equip", "use", "sell"):
+        return {key: text for key, text in options.items() if player["inventory"].get(key, 0) > 0}
+    if action == "unequip":
+        return {key: text for key, text in options.items() if key in player["equipment"]}
+    return options
+
+
+def recipes() -> str:
+    """Показывает доступные рецепты и нужные материалы."""
+    return "\n".join(f"• {label}" for label in choices("craft").values())
+
+
+def shop() -> str:
+    """Показывает ассортимент и цены."""
+    return "\n".join(f"• {label}" for label in choices("buy").values())
+
+
+ITEM_ACTIONS = {
+    "equip": _equip,
+    "unequip": _unequip,
+    "use": _use,
+    "craft": _craft,
+    "buy": _buy,
+    "sell": _sell,
+    "train": _train,
+}
+
+
+def act(player: dict, action: str, choice: str | None = None, *, now: float | None = None, rng=random) -> str:
+    """Проверяет параметры и применяет одно игровое действие."""
+    options = choices(action)
+    if options and choice not in options:
+        raise RpgError("Выберите один из доступных вариантов команды.")
+    if now is None:
+        now = time.time()
+    if action == "adventure":
+        return _adventure(player, choice, now, rng)
+    if action == "explore":
+        return _explore(player, choice, now, rng)
+    if action == "ability":
+        return _ability(player, now)
+    if action == "rest":
+        return _rest(player, now)
+    if action == "chest":
+        return _open_chest(player, rng)
+    if action == "companion_adopt":
+        return _companion_adopt(player, choice)
+    if action == "companion_send":
+        return _companion_send(player, now)
+    if action == "companion_collect":
+        return _companion_collect(player, now)
+    if action == "companion_status":
+        return companion_status(player, now=now)
+    if action in ITEM_ACTIONS:
+        return ITEM_ACTIONS[action](player, choice)
+    raise RpgError("Такое игровое действие недоступно.")
+
+
+def profile(player: dict) -> str:
+    stats = " · ".join(f"{label} +{approach_bonus(player, key)}" for key, label in APPROACHES.items())
+    return (
+        f"**{player['name']}** — {ROLES[player['role']]}\n"
+        f"Уровень {player['level']} · Опыт {player['xp']}/{_xp_required(player['level'])}\n"
+        f"Здоровье {player['hp']}/{player['max_hp']} · Монеты {player['coins']}\n"
+        f"{stats}\n"
+        f"Умение класса — {ABILITIES[player['role']][0]}.\n"
+        f"Свободные очки навыков: {player['skill_points']}."
+    )
+
+
+def inventory(player: dict) -> str:
+    bag = "\n".join(
+        f"• {ITEMS[key].name} ×{count} (`{key}`)"
+        for key, count in sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name)
+    )
+    equipped = "\n".join(
+        f"• {label} — {ITEMS[player['equipment'][key]].name}" if key in player["equipment"] else f"• {label} — пусто"
+        for key, label in SLOTS.items()
+    )
+    return f"**Сумка**\n{bag or 'В сумке пусто.'}\n\n**Экипировка**\n{equipped}"

@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    JSON,
     Numeric,
     String,
     Text,
@@ -172,6 +173,15 @@ class MusicPlaylistTrack(Base):
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RpgPlayer(Base):
+    __tablename__ = "rpg_players"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    user_id = Column(BigInteger, primary_key=True)
+    # Состояние персонажа хранится целиком, чтобы сохранять игровые изменения атомарно.
+    state = Column(JSON, nullable=False)
 
 
 class AlchemyPlayer(Base):
