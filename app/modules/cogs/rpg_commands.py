@@ -2,10 +2,12 @@ import disnake
 from disnake.ext import commands
 
 from app.modules import rpg_game
+from app.modules.cogs.help_commands import HelpPaginationView
 from app.modules.interaction_response import (
     get_interaction_command_name,
     send_interaction_response,
 )
+from app.modules.rpg_help import TUTORIAL_PAGES
 from app.modules.rpg_party import launch_party
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import launch_trade
@@ -67,6 +69,16 @@ class RpgCommands(commands.Cog):
     async def rpg(self, inter: disnake.GuildCommandInteraction):
         pass
 
+    @rpg.sub_command(name="tutorial", description="Пройти обучение по RPG")
+    async def rpg_tutorial(self, inter: disnake.GuildCommandInteraction):
+        pages = []
+        for index, (title, description) in enumerate(TUTORIAL_PAGES, start=1):
+            page = disnake.Embed(title=title, description=description, color=0x508EAD)
+            page.set_footer(text=f"Обучение RPG · {index}/{len(TUTORIAL_PAGES)}")
+            pages.append(page)
+        view = HelpPaginationView(author_id=inter.author.id, pages=pages)
+        await send_interaction_response(inter, embed=pages[0], view=view, ephemeral=True)
+
     @rpg.sub_command(name="create", description="Создать персонажа на этом сервере")
     async def rpg_create(
         self,
@@ -86,7 +98,7 @@ class RpgCommands(commands.Cog):
             return
         await self._reply(
             inter,
-            f"Персонаж создан. Отправляйтесь на первую вылазку через `/rpg adventure`.\n\n"
+            f"Персонаж создан! Откройте `/rpg tutorial` для обучения или отправляйтесь в `/rpg adventure`.\n\n"
             f"{rpg_game.profile(player)}",
         )
 

@@ -2,6 +2,7 @@
 from disnake.ext import commands
 
 from app.modules.interaction_response import send_interaction_response
+from app.modules.rpg_help import RPG_HELP
 
 
 BOT_NAME = "Emiliabot"
@@ -37,12 +38,12 @@ COMMANDS_INFO = {
         "short": "Приключения по архипелагу, развитие персонажа и групповые вылазки.",
         "params": [],
         "details": [
-            "Начните с `/rpg create`, затем откройте `/rpg profile` или отправьтесь в `/rpg adventure`.",
-            "Добычу можно посмотреть через `/rpg inventory`, рецепты — через `/rpg recipes`, товары — через `/rpg shop`.",
-            "Для групповой вылазки используйте `/rpg group` и выберите задачи кнопками в сообщении сбора.",
+            "Откройте `/rpg tutorial`, чтобы пройти обучение с примерами.",
+            "Введите `rpg` в параметр `command` команды `/help_command`, чтобы найти справку по конкретному действию.",
         ],
         "admin_only": False,
     },
+    **RPG_HELP,
     "help": {
         "title": "/help",
         "category": "Справка",
@@ -605,7 +606,10 @@ class Help(commands.Cog):
 
     @staticmethod
     def _get_help_command_matches(current: str) -> list[tuple[str, str]]:
-        current_lower = current.strip().lower()
+        current_lower = Help._normalize_command(current)
+        if current_lower == "rpg":
+            # В Discord помещаются 25 подсказок. Показываем исполняемые команды группы.
+            return [(info["title"], key) for key, info in RPG_HELP.items() if key != "rpg companion"][:25]
         matches = []
 
         for command_key, info in COMMANDS_INFO.items():
@@ -617,6 +621,10 @@ class Help(commands.Cog):
 
         matches.sort(key=lambda item: item[0])
         return matches[:25]
+
+    @staticmethod
+    def _normalize_command(value: str) -> str:
+        return " ".join(value.strip().lstrip("/").casefold().split())
 
     @staticmethod
     def _chunk_commands(
@@ -690,6 +698,7 @@ class Help(commands.Cog):
         command: Интересующая команда
         """
         try:
+            command = self._normalize_command(command)
             if command not in COMMANDS_INFO:
                 await send_interaction_response(inter,
                     "Команда не найдена. Начните ввод и выберите вариант из подсказок.",
@@ -717,6 +726,9 @@ class Help(commands.Cog):
 
             details_text = "\n".join(f"• {detail}" for detail in command_info["details"])
             embed.add_field(name="Подробности", value=details_text, inline=False)
+
+            if example := command_info.get("example"):
+                embed.add_field(name="Пример", value=f"`{example}`", inline=False)
 
             await send_interaction_response(inter, embed=embed)
         except Exception as e:

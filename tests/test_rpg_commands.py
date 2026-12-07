@@ -2,12 +2,55 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from app.modules.cogs.help_commands import COMMANDS_INFO, Help
 from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.interaction_response import acknowledge_slash_command
 from app.modules.rpg_game import ROLES
 
 
 class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
+    def test_help_covers_every_executable_rpg_command_and_its_parameters(self):
+        executable = {}
+        for name, command in RpgCommands.rpg.children.items():
+            children = getattr(command, "children", {})
+            if children:
+                executable.update({f"rpg {name} {child}": sub for child, sub in children.items()})
+            else:
+                executable[f"rpg {name}"] = command
+
+        self.assertEqual(set(executable), {key for _, key in Help._get_help_command_matches(" /RPG ")})
+        for key, command in executable.items():
+            with self.subTest(key=key):
+                entry = COMMANDS_INFO[key]
+                self.assertEqual([param for param, _ in entry["params"]], [option.name for option in command.body.options])
+                self.assertIsNotNone(entry["example"])
+        for page in Help(None, None)._build_help_pages():
+            self.assertTrue(all(len(field.value) <= 1024 for field in page.fields))
+
+    async def test_help_opens_typed_command_with_example(self):
+        interaction = SimpleNamespace(id=1, bot=SimpleNamespace(), send=AsyncMock())
+        await Help.help_command.callback(Help(None, None), interaction, " /RPG   companion send ")
+        embed = interaction.send.await_args.kwargs["embed"]
+        self.assertEqual(embed.title, "/rpg companion send")
+        self.assertIn("10 минут", next(field.value for field in embed.fields if field.name == "Подробности"))
+        self.assertEqual(next(field.value for field in embed.fields if field.name == "Пример"), "`/rpg companion send`")
+
+    async def test_tutorial_is_available_without_character_and_pages_forward(self):
+        cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
+        interaction = SimpleNamespace(id=1, author=SimpleNamespace(id=2), bot=SimpleNamespace(), send=AsyncMock())
+        await RpgCommands.rpg_tutorial.callback(cog, interaction)
+        reply = interaction.send.await_args.kwargs
+        self.assertTrue(reply["ephemeral"])
+        self.assertIn("/rpg create", reply["embed"].description)
+        view = reply["view"]
+        with self.subTest("Первая страница"):
+            self.assertTrue(view.previous_page.disabled)
+        click = SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
+        await view.next_page.callback(click)
+        self.assertIn("/rpg adventure", click.response.edit_message.await_args.kwargs["embed"].description)
+        self.assertFalse(view.previous_page.disabled)
+        view.stop()
+
     def test_choice_options_send_internal_keys(self):
         create = RpgCommands.rpg.children["create"]
         role_option = create.body.options[1]

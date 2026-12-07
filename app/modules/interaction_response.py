@@ -34,6 +34,7 @@ EPHEMERAL_SLASH_COMMANDS = frozenset({
     "rpg sell",
     "rpg shop",
     "rpg train",
+    "rpg tutorial",
     "rpg unequip",
     "rpg use",
     "sport create",
