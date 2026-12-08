@@ -73,7 +73,7 @@ class QuestUiTests(unittest.IsolatedAsyncioTestCase):
     async def test_buttons_work_on_recreated_controller_and_reject_duplicate_round(self):
         self.controller = QuestController(self.bot, None)
         self.controller.quests = self.storage
-        attack = build_panel(self.storage.state)["components"][0]
+        attack = build_panel(self.storage.state)["components"][0][0]
         one, two = self.interaction(11), self.interaction(12)
         one.data = two.data = SimpleNamespace(custom_id=attack.custom_id)
         with patch("app.modules.rpg_quest_ui.time.time", return_value=3):
@@ -85,10 +85,23 @@ class QuestUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Раунд уже завершился", one.edit_original_response.await_args.kwargs["content"])
         self.assertEqual(self.storage.state["votes"], {})
 
+    async def test_supply_buttons_in_separate_row_spend_at_most_one_per_turn(self):
+        self.storage.players[11]["inventory"]["ward_tonic"] = 2
+        panel = build_panel(self.storage.state)
+        standard, supplies = panel["components"]
+        self.assertEqual([button.label for button in standard], ["Атака", "Защита", "Помощь", "Отступить"])
+        self.assertEqual([button.label for button in supplies], ["Соляной оберег", "Походный бальзам"])
+        first, replay = self.interaction(11), self.interaction(11)
+        first.data = replay.data = SimpleNamespace(custom_id=supplies[0].custom_id)
+        with patch("app.modules.rpg_quest_ui.time.time", return_value=3):
+            await asyncio.gather(self.controller.on_button(first), self.controller.on_button(replay))
+        self.assertEqual(self.storage.state["votes"], {"11": "ward"})
+        self.assertEqual(self.storage.players[11]["inventory"]["ward_tonic"], 1)
+
     async def test_copy_of_active_panel_cannot_submit_vote(self):
         copy = SimpleNamespace(id=31, edit=AsyncMock())
         inter = self.interaction(11, copy)
-        attack = build_panel(self.storage.state)["components"][0]
+        attack = build_panel(self.storage.state)["components"][0][0]
         inter.data = SimpleNamespace(custom_id=attack.custom_id)
         with patch("app.modules.rpg_quest_ui.time.time", return_value=3):
             await self.controller.on_button(inter)
@@ -98,7 +111,7 @@ class QuestUiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_interaction_cannot_record_a_quest_vote(self):
         inter = self.interaction(11)
-        attack = build_panel(self.storage.state)["components"][0]
+        attack = build_panel(self.storage.state)["components"][0][0]
         inter.data = SimpleNamespace(custom_id=attack.custom_id)
         inter.response.defer.side_effect = disnake.NotFound(
             SimpleNamespace(status=404, reason="Not Found"),

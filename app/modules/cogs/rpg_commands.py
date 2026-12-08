@@ -264,17 +264,18 @@ class RpgCommands(commands.Cog):
     ):
         await self._action(inter, "use", choice)
 
-    @rpg.sub_command(name="craft", description="Изготовить предмет по рецепту")
+    @rpg.sub_command(name="craft", description="Изготовить предмет, переработать материал или открыть рецепт")
     async def rpg_craft(
         self,
         inter: disnake.GuildCommandInteraction,
-        choice: str = commands.Param(name="recipe", description="Рецепт"),
+        choice: str = commands.Param(name="recipe", description="Рецепт, переработка или изучение"),
     ):
         await self._action(inter, "craft", choice)
 
-    @rpg.sub_command(name="recipes", description="Посмотреть рецепты и нужные материалы")
+    @rpg.sub_command(name="recipes", description="Посмотреть открытые рецепты и способы изучения новых")
     async def rpg_recipes(self, inter: disnake.GuildCommandInteraction):
-        await self._reply(inter, rpg_game.recipes())
+        player = await self._get_player(inter)
+        await self._reply(inter, rpg_game.recipes(player))
 
     @rpg.sub_command(name="shop", description="Посмотреть товары и цены")
     async def rpg_shop(self, inter: disnake.GuildCommandInteraction):
@@ -406,8 +407,8 @@ class RpgCommands(commands.Cog):
     async def autocomplete_trade_request(self, inter: disnake.ApplicationCommandInteraction, current: str):
         return _search_choices({key: item.name for key, item in rpg_game.ITEMS.items()}, current)
 
-    # Для сумки подсказываем только доступные предметы. Движок проверяет
-    # выбор повторно в транзакции, поскольку состояние могло измениться.
+    # Подсказки учитывают содержимое сумки и изученные рецепты. Движок
+    # проверяет выбор ещё раз в транзакции, когда игрок запускает команду.
     @rpg_equip.autocomplete("item")
     @rpg_use.autocomplete("item")
     @rpg_craft.autocomplete("recipe")
@@ -419,7 +420,7 @@ class RpgCommands(commands.Cog):
 
         action = get_interaction_command_name(inter).rsplit(maxsplit=1)[-1]
         player = None
-        if action in {"equip", "use", "sell"}:
+        if action in {"craft", "equip", "use", "sell"}:
             player = await self._get_player(inter)
             if player is None:
                 return {}

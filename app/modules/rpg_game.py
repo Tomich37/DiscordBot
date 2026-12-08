@@ -63,7 +63,10 @@ ITEMS = {
     "elixir": Item("Настой зарницы", 18, heal=22),
     "driftwood": Item("Обломок плавника", 3),
     "glowleaf": Item("Светолист", 4),
+    "glow_essence": Item("Эссенция светолиста", 7),
     "copper": Item("Медный осколок", 5),
+    "ward_tonic": Item("Соляной оберег", 14),
+    "field_balm": Item("Походный бальзам", 14),
     "beacon_shard": Item("Осколок маяка", 16),
     "spear": Item("Копьё дозорного", 32, "weapon", "force", 3),
     "sling": Item("Праща ловчего", 32, "weapon", "wit", 3),
@@ -79,7 +82,12 @@ RECIPES = {
     "sling": {"driftwood": 3, "glowleaf": 1},
     "lantern": {"glowleaf": 2, "copper": 3},
     "tideblade": {"beacon_shard": 2, "copper": 3},
+    "glow_essence": {"glowleaf": 2},
+    "ward_tonic": {"glow_essence": 1, "copper": 1},
+    "field_balm": {"glow_essence": 1, "driftwood": 1},
 }
+RECIPE_STUDY_COSTS = {"ward_tonic": {"copper": 1}, "field_balm": {"driftwood": 1}}
+_STUDY_ACTIONS = {f"study_{recipe}": recipe for recipe in RECIPE_STUDY_COSTS}
 SITE_LOOT = {
     "shore": ("driftwood", "copper"),
     "grove": ("glowleaf", "glowleaf", "driftwood"),
@@ -371,17 +379,32 @@ def _use(player: dict, key: str) -> str:
     return f"Предмет «{ITEMS[key].name}» восстановил {gain} здоровья."
 
 
-def _craft(player: dict, key: str) -> str:
-    recipe = RECIPES[key]
+def _spend_ingredients(player: dict, ingredients: dict[str, int]) -> None:
+    # Сначала проверяем весь состав, чтобы ошибка не списала часть материалов.
     missing = [
         f"{ITEMS[part].name} ×{count - player['inventory'].get(part, 0)}"
-        for part, count in recipe.items()
+        for part, count in ingredients.items()
         if player["inventory"].get(part, 0) < count
     ]
     if missing:
         raise RpgError(f"Для ремесла не хватает: {', '.join(missing)}.")
-    for part, count in recipe.items():
+    for part, count in ingredients.items():
         _remove_item(player, part, count)
+
+
+def _craft(player: dict, key: str) -> str:
+    known = player.get("known_recipes", [])
+    if key in _STUDY_ACTIONS:
+        recipe = _STUDY_ACTIONS[key]
+        if recipe in known:
+            raise RpgError(f"Рецепт «{ITEMS[recipe].name}» уже открыт.")
+        _spend_ingredients(player, RECIPE_STUDY_COSTS[recipe])
+        player["known_recipes"] = [*known, recipe]
+        return f"Открыт рецепт «{ITEMS[recipe].name}». Теперь его можно выбрать в `/rpg craft`."
+
+    if key in RECIPE_STUDY_COSTS and key not in known:
+        raise RpgError(f"Сначала выберите «Открыть рецепт: {ITEMS[key].name}» в `/rpg craft`.")
+    _spend_ingredients(player, RECIPES[key])
     _add_item(player, key)
     return f"Изготовлен предмет «{ITEMS[key].name}»."
 
@@ -411,6 +434,10 @@ def _train(player: dict, approach: str) -> str:
     return f"Навык «{APPROACHES[approach]}» повышен до {player['skill'][approach]}."
 
 
+def _ingredient_text(ingredients: dict[str, int]) -> str:
+    return ", ".join(f"{ITEMS[part].name} ×{count}" for part, count in ingredients.items())
+
+
 def choices(action: str) -> dict[str, str]:
     """Даёт справочник вариантов для параметра команды."""
     if action in ("adventure", "train"):
@@ -425,8 +452,11 @@ def choices(action: str) -> dict[str, str]:
         return {key: f"{name} · {ITEMS[item].name}" for key, (name, item) in COMPANIONS.items()}
     if action == "craft":
         return {
-            key: f"{ITEMS[key].name} ({', '.join(f'{ITEMS[part].name} ×{count}' for part, count in recipe.items())})"
-            for key, recipe in RECIPES.items()
+            **{key: f"{ITEMS[key].name} ({_ingredient_text(recipe)})" for key, recipe in RECIPES.items()},
+            **{
+                key: f"Открыть рецепт: {ITEMS[recipe].name} ({_ingredient_text(RECIPE_STUDY_COSTS[recipe])})"
+                for key, recipe in _STUDY_ACTIONS.items()
+            },
         }
     if action == "buy":
         return {key: f"{ITEMS[key].name} ({ITEMS[key].value} монет)" for key in SHOP}
@@ -441,6 +471,13 @@ def choices(action: str) -> dict[str, str]:
 
 def action_choices(player: dict | None, action: str) -> dict[str, str]:
     options = choices(action)
+    if action == "craft":
+        known = player.get("known_recipes", []) if player is not None else []
+        return {
+            key: label for key, label in options.items()
+            if (key not in RECIPE_STUDY_COSTS or key in known)
+            and _STUDY_ACTIONS.get(key) not in known
+        }
     if player is None:
         return options
     if action in ("equip", "use", "sell"):
@@ -450,9 +487,19 @@ def action_choices(player: dict | None, action: str) -> dict[str, str]:
     return options
 
 
-def recipes() -> str:
-    """Показывает доступные рецепты и нужные материалы."""
-    return "\n".join(f"• {label}" for label in choices("craft").values())
+def recipes(player: dict | None = None) -> str:
+    """Показывает известные рецепты и стоимость открытия остальных."""
+    options = action_choices(player, "craft")
+    lines = ["**Доступные рецепты**"]
+    lines.extend(f"• {label}" for key, label in options.items() if key not in _STUDY_ACTIONS)
+    locked = [
+        f"• {label}. Для изготовления: {_ingredient_text(RECIPES[_STUDY_ACTIONS[key]])}."
+        for key, label in options.items() if key in _STUDY_ACTIONS
+    ]
+    if locked:
+        lines.extend(("", "**Открытие рецептов через `/rpg craft`**", *locked))
+    lines.extend(("", "Соляной оберег и походный бальзам применяются на панели боя в `/rpg quest`."))
+    return "\n".join(lines)
 
 
 def shop() -> str:
@@ -481,6 +528,8 @@ def act(
     rng=random,
 ) -> str:
     """Проверяет параметры и применяет одно игровое действие."""
+    if action == "use" and choice in RECIPE_STUDY_COSTS:
+        raise RpgError("Этот припас применяется на панели боя в `/rpg quest`.")
     options = choices(action)
     if options and choice not in options:
         raise RpgError("Выберите один из доступных вариантов команды.")

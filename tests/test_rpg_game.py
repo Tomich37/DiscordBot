@@ -10,6 +10,7 @@ from app.modules.rpg_game import (
     companion_status,
     hurt,
     new_player,
+    recipes,
 )
 
 
@@ -110,6 +111,47 @@ class RpgGameTests(unittest.TestCase):
         self.player["inventory"]["copper"] = 1
         act(self.player, "craft", "elixir")
         self.assertEqual(self.player["inventory"], {"salve": 1, "elixir": 1})
+
+    def test_locked_recipe_can_be_studied_and_crafted_from_refined_materials(self):
+        bag = self.player["inventory"]
+        bag.update(glowleaf=2, copper=2)
+        self.assertNotIn("known_recipes", self.player)
+        original = deepcopy(self.player)
+        self.assertIn("study_ward_tonic", action_choices(self.player, "craft"))
+        self.assertNotIn("ward_tonic", action_choices(self.player, "craft"))
+        self.assertIn("Для изготовления: Эссенция светолиста ×1", recipes(self.player))
+        with self.assertRaisesRegex(RpgError, "Сначала выберите"):
+            act(self.player, "craft", "ward_tonic")
+        self.assertEqual(self.player, original)
+
+        act(self.player, "craft", "study_ward_tonic")
+        self.assertEqual(self.player["known_recipes"], ["ward_tonic"])
+        self.assertEqual(bag["copper"], 1)
+        self.assertIn("ward_tonic", action_choices(self.player, "craft"))
+        self.assertNotIn("study_ward_tonic", action_choices(self.player, "craft"))
+        self.assertNotIn("Открыть рецепт: Соляной оберег", recipes(self.player))
+
+        studied = deepcopy(self.player)
+        with self.assertRaisesRegex(RpgError, "уже открыт"):
+            act(self.player, "craft", "study_ward_tonic")
+        with self.assertRaisesRegex(RpgError, "не хватает"):
+            act(self.player, "craft", "ward_tonic")
+        self.assertEqual(self.player, studied)
+
+        act(self.player, "craft", "glow_essence")
+        act(self.player, "craft", "ward_tonic")
+        self.assertEqual(bag, {"salve": 1, "ward_tonic": 1})
+
+    def test_cannot_study_without_material_or_use_tactical_item_outside_quest(self):
+        original = deepcopy(self.player)
+        with self.assertRaisesRegex(RpgError, "Обломок плавника"):
+            act(self.player, "craft", "study_field_balm")
+        self.assertEqual(self.player, original)
+        self.player["inventory"]["field_balm"] = 1
+        self.assertNotIn("field_balm", action_choices(self.player, "use"))
+        with self.assertRaisesRegex(RpgError, "на панели боя"):
+            act(self.player, "use", "field_balm")
+        self.assertEqual(self.player["inventory"]["field_balm"], 1)
 
     def test_buy_equip_unequip_and_sell_account_for_single_item(self):
         self.player["coins"] = 32

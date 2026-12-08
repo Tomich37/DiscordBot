@@ -78,6 +78,25 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(command.body.options[0].name, option)
                 self.assertIn(option, command.autocompleters)
 
+    async def test_recipes_and_craft_suggestions_reflect_players_research(self):
+        hero = new_player("Веста", "guardian")
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None))
+        cog = RpgCommands(bot)
+        cog.storage = SimpleNamespace(get=AsyncMock(return_value=hero))
+        interaction = SimpleNamespace(
+            id=1, guild_id=101, author=SimpleNamespace(id=202), bot=bot, send=AsyncMock(),
+            data=SimpleNamespace(name="rpg", options=[SimpleNamespace(name="craft", options=[])]),
+        )
+        await RpgCommands.rpg_recipes.callback(cog, interaction)
+        self.assertIn("Открытие рецептов", interaction.send.await_args.args[0])
+        self.assertTrue(interaction.send.await_args.kwargs["ephemeral"])
+
+        before = await cog.autocomplete_choice(interaction, "оберег")
+        self.assertEqual(list(before.values()), ["study_ward_tonic"])
+        hero["known_recipes"] = ["ward_tonic"]
+        after = await cog.autocomplete_choice(interaction, "оберег")
+        self.assertEqual(list(after.values()), ["ward_tonic"])
+
     async def test_real_cog_command_scopes_creation_and_handles_duplicate(self):
         cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
         cog.storage = SimpleNamespace(create=AsyncMock(return_value=False))

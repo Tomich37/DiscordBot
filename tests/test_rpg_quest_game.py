@@ -155,6 +155,58 @@ class RpgQuestGameTests(unittest.TestCase):
         self.act(2, "support")
         self.assertEqual(self.quest["fighters"]["1"]["hp"], 20 + 6 - (7 - 5))
 
+    def test_ward_is_spent_once_and_protects_team_on_timeout(self):
+        self.quest = new_quest(1, 1000, route="reef")
+        self.players[1]["inventory"]["ward_tonic"] = 2
+        self.players[2]["inventory"]["ward_tonic"] = 1
+        self.start()
+
+        self.act(1, "ward", expected_round=1)
+        self.assertIn("Припасы в этом раунде: Соляной оберег", describe(self.quest))
+        with self.assertRaises(RpgError):
+            self.act(1, "ward", expected_round=1)
+        with self.assertRaises(RpgError):
+            self.act(2, "ward", expected_round=1)
+        self.assertEqual(self.players[1]["inventory"]["ward_tonic"], 1)
+        self.assertEqual(self.players[2]["inventory"]["ward_tonic"], 1)
+
+        self.quest = json.loads(json.dumps(self.quest))
+        self.act(0, "tick", now=self.quest["deadline"])
+        self.assertEqual(self.quest["round"], 2)
+        self.assertIn("Соляной оберег прикрыл отряд", self.quest["log"])
+        for key, fighter in self.quest["fighters"].items():
+            self.assertEqual(fighter["hp"], self.players[int(key)]["hp"])
+        with self.assertRaises(RpgError):
+            self.act(1, "ward", expected_round=1)
+        self.assertEqual(self.players[1]["inventory"]["ward_tonic"], 1)
+
+    def test_balm_heals_weakest_active_fighter_without_reviving(self):
+        self.players[1]["hp"] = 17
+        self.players[2]["inventory"]["field_balm"] = 1
+        self.players[3] = new_player("Заря", "mystic")
+        self.act(2, "join")
+        self.act(3, "join")
+        self.act(1, "start")
+        self.quest["fighters"]["3"]["hp"] = 0
+
+        self.act(1, "guard", expected_round=1)
+        self.act(2, "balm", expected_round=1)
+
+        self.assertNotIn("field_balm", self.players[2]["inventory"])
+        self.assertEqual(self.quest["fighters"]["1"]["hp"], 17 + 10 - (7 - 5))
+        self.assertEqual(self.quest["fighters"]["3"]["hp"], 0)
+        self.assertIn("Походный бальзам восстановил 10 здоровья", self.quest["log"])
+
+    def test_unavailable_supplies_do_not_consume_a_turn_or_item(self):
+        self.players[1]["inventory"]["field_balm"] = 1
+        self.start()
+        with self.assertRaisesRegex(RpgError, "здоровы"):
+            self.act(1, "balm")
+        with self.assertRaisesRegex(RpgError, "не хватает предмета"):
+            self.act(2, "ward")
+        self.assertEqual(self.quest["votes"], {})
+        self.assertEqual(self.players[1]["inventory"]["field_balm"], 1)
+
     def test_reef_has_own_enemies_telegraphs_and_loot(self):
         self.quest = new_quest(1, 1000, route="reef")
         self.start()

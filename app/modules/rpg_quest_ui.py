@@ -30,7 +30,11 @@ _COMBAT_BUTTONS = (
     ("support", "Помощь", disnake.ButtonStyle.success),
     ("retreat", "Отступить", _BASIC),
 )
-_BUTTON_ACTIONS = {action for action, _, _ in (*_LOBBY_BUTTONS, *_COMBAT_BUTTONS)}
+_SUPPLY_BUTTONS = (
+    ("ward", "Соляной оберег", _PRIMARY),
+    ("balm", "Походный бальзам", disnake.ButtonStyle.success),
+)
+_BUTTON_ACTIONS = {action for action, _, _ in (*_LOBBY_BUTTONS, *_COMBAT_BUTTONS, *_SUPPLY_BUTTONS)}
 _BUTTON_ID = re.compile(r"rpgq:([0-9a-f]{32}):(\d{1,8}):([a-z]+)")
 _NO_MENTIONS = disnake.AllowedMentions.none()
 _STALE_PANEL = "Эта панель устарела. Откройте актуальный квест через `/rpg quest`."
@@ -51,12 +55,26 @@ def build_panel(state: dict) -> dict:
             ),
             inline=False,
         )
-    buttons = {"lobby": _LOBBY_BUTTONS, "combat": _COMBAT_BUTTONS}.get(phase, ())
-    components = [
-        disnake.ui.Button(
-            label=label, style=style, custom_id=f"rpgq:{state['quest_id']}:{state['round']}:{action}"
+        embed.add_field(
+            name="Припасы из сумки",
+            value=(
+                "**Соляной оберег** прикрывает отряд в этом раунде. "
+                "**Походный бальзам** лечит самого раненого активного бойца. "
+                "Припас расходуется при выборе и занимает ход."
+            ),
+            inline=False,
         )
-        for action, label, style in buttons
+    button_rows = {"lobby": (_LOBBY_BUTTONS,), "combat": (_COMBAT_BUTTONS, _SUPPLY_BUTTONS)}.get(phase, ())
+    components = [
+        disnake.ui.ActionRow(
+            *(
+                disnake.ui.Button(
+                    label=label, style=style, custom_id=f"rpgq:{state['quest_id']}:{state['round']}:{action}"
+                )
+                for action, label, style in buttons
+            )
+        )
+        for buttons in button_rows
     ]
     return {"embed": embed, "components": components, "allowed_mentions": _NO_MENTIONS}
 

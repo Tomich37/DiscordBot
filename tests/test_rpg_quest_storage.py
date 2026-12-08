@@ -8,7 +8,8 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
 from app.modules.alchemy_connect import RpgPlayer, RpgQuest
-from app.modules.rpg_game import RpgError, new_player
+from app.modules.rpg_expedition_game import expedition_action, expedition_panel
+from app.modules.rpg_game import RpgError, act as player_action, new_player
 from app.modules.rpg_quest_game import MAX_ROUNDS, apply_action, new_quest
 from app.modules.rpg_quest_storage import RpgQuestStorage
 from app.modules.rpg_storage import RpgStorage
@@ -186,3 +187,47 @@ class RpgQuestStorageTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RpgError):
             await act(recovered, 3, "attack", state["round"])
         self.assertEqual((await self.players.get(guild_id, 3))["inventory"]["cache"], 1)
+
+    async def test_map_materials_become_a_persisted_combat_supply(self):
+        hero = new_player("Мира", "guardian")
+        await self.players.create(1, 2, hero)
+        await self.players.create(1, 3, new_player("Олег", "scout"))
+
+        # Один маршрут за двумя светолистами и двумя медными осколками.
+        route = (
+            "open", "up", "gather", "left", "up", "gather", "down", "right",
+            "right", "gather", "down", "down", "right", "gather", "return",
+        )
+        for action in route:
+            await self.players.mutate(
+                1, 2, lambda player: expedition_action(
+                    player, action, expected_token=expedition_panel(player)["token"], now=1000
+                )
+            )
+        for recipe in ("glow_essence", "study_ward_tonic", "ward_tonic"):
+            await self.players.mutate(1, 2, lambda player: player_action(player, "craft", recipe))
+        after_craft = await self.players.get(1, 2)
+        self.assertEqual(after_craft["inventory"], {"salve": 1, "ward_tonic": 1})
+
+        quest = new_quest(2, 1000)
+        await self.storage.create(1, 10, quest)
+
+        async def vote(storage, actor, action, number):
+            return await storage.mutate(
+                1, 10, quest["quest_id"],
+                lambda state, players: apply_action(state, players, actor, action, 1001, expected_round=number),
+                extra_user_ids=(actor,) if action == "join" else (),
+            )
+
+        await vote(self.storage, 3, "join", 0)
+        await vote(self.storage, 2, "start", 0)
+        await vote(self.storage, 2, "ward", 1)
+
+        recovered = RpgQuestStorage(self.async_db)
+        self.assertEqual((await recovered.get(1, 10))["votes"], {"2": "ward"})
+        with self.assertRaises(RpgError):
+            await vote(recovered, 2, "ward", 1)
+        state, _ = await vote(recovered, 3, "attack", 1)
+        self.assertEqual(state["round"], 2)
+        self.assertEqual(state["fighters"]["2"]["hp"], hero["max_hp"])
+        self.assertNotIn("ward_tonic", (await self.players.get(1, 2))["inventory"])

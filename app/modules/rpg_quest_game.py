@@ -11,6 +11,7 @@ from app.modules.rpg_game import (
     RpgError,
     approach_bonus,
     award,
+    remove_item,
 )
 
 
@@ -23,6 +24,8 @@ ACTIONS = {
     "guard": "Прикрыть",
     "support": "Поддержать",
     "retreat": "Отступить",
+    "ward": "Соляной оберег",
+    "balm": "Походный бальзам",
 }
 QUEST_ROUTES = {"strait": "Штормовой створ", "reef": "Риф стеклянных фонарей"}
 ROUTE_ENEMIES = {
@@ -46,6 +49,9 @@ SCOUT_MARK_DAMAGE = 2
 SCOUT_MARK_ROUNDS = 2
 GUARDIAN_CARRYOVER = 2
 COMPANION_ACTIONS = {"tern": "attack", "otter": "guard", "moth": "support"}
+SUPPLY_ITEMS = {"ward": "ward_tonic", "balm": "field_balm"}
+WARD_COVER = 8
+BALM_HEALING = 10
 
 
 def new_quest(owner_id: int, now: float, route: str = "strait") -> dict:
@@ -95,6 +101,15 @@ def _alive(state: dict) -> dict[str, dict]:
         for key, fighter in state["fighters"].items()
         if fighter["hp"] > 0 and not fighter["retreated"]
     }
+
+
+def _spend_supply(action: str, player: dict, live: dict[str, dict], votes: dict) -> None:
+    """Списывает припас вместе с записью выбора под блокировкой персонажа."""
+    if action == "ward" and "ward" in votes.values():
+        raise RpgError("Кто-то из отряда уже подготовил оберег на этот раунд. Выберите другое действие.")
+    if action == "balm" and all(fighter["hp"] >= fighter["max_hp"] for fighter in live.values()):
+        raise RpgError("Все бойцы, которые ещё в строю, здоровы. Бальзам пока не нужен.")
+    remove_item(player, SUPPLY_ITEMS[action])
 
 
 def _enemy_turn(state: dict) -> tuple[str, int, bool]:
@@ -164,6 +179,7 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
     cover = state.pop("reserve_cover", 0)
     healed = 0
     supports = []
+    supply_log = []
     scout_attacked = False
     for key, fighter in live.items():
         action = votes.get(key)
@@ -176,26 +192,35 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
             if guardian:
                 state["reserve_cover"] = GUARDIAN_CARRYOVER
         elif action == "support":
-            supports.append(fighter)
+            healing = (5 if fighter["role"] == "mystic" else 3) + _companion_bonus(fighter, "support")
+            supports.append((healing, False))
+        elif action == "ward":
+            cover = max(cover, WARD_COVER)
+            supply_log.append("Соляной оберег прикрыл отряд.")
+        elif action == "balm":
+            supports.append((BALM_HEALING, True))
 
     # Метка помогает только при атаке. Несколько Следопытов продлевают её, но не складывают урон.
     if power and state.get("mark_until", 0) >= state["round"]:
         power += SCOUT_MARK_DAMAGE
 
-    for supporter in supports:
+    # Сначала лечим умениями, затем применяем бальзам к самому раненому бойцу в строю.
+    for healing, balm in sorted(supports, key=lambda support: support[1]):
         target = min(live.values(), key=lambda fighter: fighter["hp"] / fighter["max_hp"])
-        healing = (5 if supporter["role"] == "mystic" else 3) + _companion_bonus(supporter, "support")
         restored = min(target["max_hp"] - target["hp"], healing)
         target["hp"] += restored
         healed += restored
-        if restored == 0:
+        if balm:
+            supply_log.append(f"Походный бальзам восстановил {restored} здоровья.")
+        elif restored == 0:
             power += 2
 
+    supply_summary = f" {' '.join(supply_log)}" if supply_log else ""
     state["enemy_hp"] = max(0, state["enemy_hp"] - power)
     if state["enemy_hp"] == 0 and state["stage"] == 1:
-        return _end(state, players, "complete", victory, now)
+        return _end(state, players, "complete", victory + supply_summary, now)
     if state["round"] >= MAX_ROUNDS:
-        return _end(state, players, "failed", "Начался шторм, и отряду пришлось вернуться.", now)
+        return _end(state, players, "failed", "Начался шторм, и отряду пришлось вернуться." + supply_summary, now)
 
     if state["enemy_hp"] == 0:
         _set_enemy(state, 1)
@@ -214,12 +239,13 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
             fighter["hp"] -= hit
             damage += hit
         if not _alive(state):
-            return _end(state, players, "failed", "Отряд потерял силы и покинул створ без награды.", now)
+            return _end(state, players, "failed", "Отряд потерял силы и покинул маршрут без награды." + supply_summary, now)
         note = f"Урон по противнику: {power}. Урон по отряду: {damage}."
         if healed:
             note += f" Восстановлено здоровья: {healed}."
         state["stage_round"] += 1
 
+    note += supply_summary
     state.update(round=state["round"] + 1, deadline=now + ROUND_SECONDS, votes={}, log=note)
     return note
 
@@ -303,6 +329,11 @@ def apply_action(
         raise RpgError("В этом раунде могут действовать только бойцы отряда.")
     if key in state["votes"]:
         raise RpgError("Вы уже сделали выбор в этом раунде.")
+    if action in SUPPLY_ITEMS:
+        player = players.get(actor_id)
+        if player is None:
+            raise RpgError("Персонаж не найден. Не удалось применить припас.")
+        _spend_supply(action, player, live, state["votes"])
     state["votes"][key] = action
     if state["votes"].keys() == live.keys():
         return _advance(state, players, now)
@@ -331,6 +362,9 @@ def describe(state: dict) -> str:
         effects.append(f"Метка Следопыта: +{SCOUT_MARK_DAMAGE} к атаке отряда (раундов: {rounds}).")
     if cover := state.get("reserve_cover", 0):
         effects.append(f"Прикрытие Хранителя: −{cover} к входящему урону в этом раунде.")
+    prepared = [ACTIONS[action] for action in state["votes"].values() if action in SUPPLY_ITEMS]
+    if prepared:
+        effects.append(f"Припасы в этом раунде: {', '.join(prepared)}.")
     fighters = []
     for user_id, fighter in state["fighters"].items():
         if fighter["retreated"]:
