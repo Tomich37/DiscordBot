@@ -1,9 +1,17 @@
-"""Правила экспедиции к Штормовому створу."""
+"""Правила групповых экспедиций и раундов боя."""
 
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from app.modules.rpg_game import ITEMS, PARTY_COOLDOWN_SECONDS, ROLE_APPROACH, RpgError, approach_bonus, award
+from app.modules.rpg_game import (
+    COMPANIONS,
+    ITEMS,
+    PARTY_COOLDOWN_SECONDS,
+    ROLE_APPROACH,
+    RpgError,
+    approach_bonus,
+    award,
+)
 
 
 PARTY_LIMIT = 5
@@ -16,13 +24,36 @@ ACTIONS = {
     "support": "Поддержать",
     "retreat": "Отступить",
 }
-ENEMIES = ("Соляной дозорный", "Страж Штормового створа")
+QUEST_ROUTES = {"strait": "Штормовой створ", "reef": "Риф стеклянных фонарей"}
+ROUTE_ENEMIES = {
+    "strait": ("Соляной дозорный", "Страж Штормового створа"),
+    "reef": ("Фонарная стая", "Хрустальная скатница"),
+}
+ROUTE_LOG = {
+    "strait": (
+        "Отряд вошёл в створ.",
+        "Дозорный повержен. Страж Штормового створа преградил дорогу к маяку.",
+        "Страж повержен. Маяк снова горит, отряд вернулся с наградой!",
+    ),
+    "reef": (
+        "Отряд спустился к стеклянным фонарям.",
+        "Стая рассеялась. Из глубины поднялась Хрустальная скатница.",
+        "Скатница скрылась в глубине. Отряд зажёг фонари рифа и вернулся с наградой!",
+    ),
+}
 ACTIVE_PHASES = {"lobby", "combat"}
+SCOUT_MARK_DAMAGE = 2
+SCOUT_MARK_ROUNDS = 2
+GUARDIAN_CARRYOVER = 2
+COMPANION_ACTIONS = {"tern": "attack", "otter": "guard", "moth": "support"}
 
 
-def new_quest(owner_id: int, now: float) -> dict:
+def new_quest(owner_id: int, now: float, route: str = "strait") -> dict:
+    if route not in QUEST_ROUTES:
+        raise RpgError("Выберите один из доступных маршрутов.")
     return {
         "quest_id": uuid4().hex,
+        "route": route,
         "phase": "lobby",
         "owner_id": owner_id,
         "member_ids": [owner_id],
@@ -34,10 +65,10 @@ def new_quest(owner_id: int, now: float) -> dict:
     }
 
 
-def _snapshot(player: dict) -> dict:
+def _snapshot(player: dict, now: float) -> dict:
     armor = player["equipment"].get("armor")
     role = player["role"]
-    return {
+    fighter = {
         "role": role,
         "hp": player["hp"],
         "initial_hp": player["hp"],
@@ -46,6 +77,16 @@ def _snapshot(player: dict) -> dict:
         "power": 5 + min(6, max(0, approach_bonus(player, ROLE_APPROACH[role]))),
         "retreated": False,
     }
+    companion = player.get("companion")
+    if companion and companion["kind"] in COMPANION_ACTIONS:
+        returns_at = companion.get("returns_at")
+        if returns_at is None or returns_at <= now:
+            fighter["companion"] = companion["kind"]
+    return fighter
+
+
+def _companion_bonus(fighter: dict, action: str) -> int:
+    return int(COMPANION_ACTIONS.get(fighter.get("companion")) == action)
 
 
 def _alive(state: dict) -> dict[str, dict]:
@@ -57,6 +98,14 @@ def _alive(state: dict) -> dict[str, dict]:
 
 
 def _enemy_turn(state: dict) -> tuple[str, int, bool]:
+    if state.get("route", "strait") == "reef":
+        if state["stage"] == 0:
+            return "Рой осколков по всему отряду", 5, True
+        if state["enemy_hp"] * 2 <= state["enemy_max_hp"]:
+            return "Преломлённый луч по одному бойцу", 13, False
+        if state["stage_round"] % 2:
+            return "Удар стеклянным плавником по одному бойцу", 11, False
+        return "Световой шквал по всему отряду", 8, True
     if state["stage"] == 0:
         return "Точный выпад по одному бойцу", 7, False
     if state["enemy_hp"] * 2 <= state["enemy_max_hp"]:
@@ -70,11 +119,13 @@ def _set_enemy(state: dict, stage: int) -> None:
     party_size = len(state["member_ids"])
     max_hp = (8 + 5 * party_size) if stage == 0 else (18 + 10 * party_size)
     state.update(stage=stage, stage_round=1, enemy_hp=max_hp, enemy_max_hp=max_hp)
+    state.pop("mark_until", None)
 
 
 def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: float) -> str:
     state.update(phase=phase, deadline=None, votes={})
     lines = [reason]
+    loot = "beacon_shard" if state.get("route", "strait") == "reef" else "cache"
     ready_at = datetime.fromtimestamp(now, timezone.utc) + timedelta(seconds=PARTY_COOLDOWN_SECONDS)
     for key, fighter in state["fighters"].items():
         player = players.get(int(key))
@@ -86,7 +137,7 @@ def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: fl
         player.pop("active_quest_id")
         player["party_ready_at"] = ready_at.isoformat()
         if phase == "complete" and not fighter["retreated"]:
-            lines.append(f"<@{key}> — {award(player, 45, 28, 'cache')}")
+            lines.append(f"<@{key}> — {award(player, 45, 28, loot)}")
 
     state["log"] = "\n".join(lines)
     return reason
@@ -104,25 +155,37 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
             fighter["retreated"] = True
     live = _alive(state)
     if not live:
-        return _end(state, players, "failed", "Отряд отступил от Штормового створа.", now)
+        route_name = QUEST_ROUTES[state.get("route", "strait")]
+        return _end(state, players, "failed", f"Отряд отступил. Маршрут «{route_name}» не пройден.", now)
 
+    _, transition, victory = ROUTE_LOG[state.get("route", "strait")]
     _, danger, hits_party = _enemy_turn(state)
     power = 0
-    cover = 0
+    cover = state.pop("reserve_cover", 0)
     healed = 0
     supports = []
+    scout_attacked = False
     for key, fighter in live.items():
         action = votes.get(key)
         if action == "attack":
-            power += fighter["power"]
+            power += fighter["power"] + _companion_bonus(fighter, "attack")
+            scout_attacked = scout_attacked or fighter["role"] == "scout"
         elif action == "guard":
-            cover = max(cover, 5 if fighter["role"] == "guardian" else 3)
+            guardian = fighter["role"] == "guardian"
+            cover = max(cover, (5 if guardian else 3) + _companion_bonus(fighter, "guard"))
+            if guardian:
+                state["reserve_cover"] = GUARDIAN_CARRYOVER
         elif action == "support":
             supports.append(fighter)
 
+    # Метка помогает только при атаке. Несколько Следопытов продлевают её, но не складывают урон.
+    if power and state.get("mark_until", 0) >= state["round"]:
+        power += SCOUT_MARK_DAMAGE
+
     for supporter in supports:
         target = min(live.values(), key=lambda fighter: fighter["hp"] / fighter["max_hp"])
-        restored = min(target["max_hp"] - target["hp"], 5 if supporter["role"] == "mystic" else 3)
+        healing = (5 if supporter["role"] == "mystic" else 3) + _companion_bonus(supporter, "support")
+        restored = min(target["max_hp"] - target["hp"], healing)
         target["hp"] += restored
         healed += restored
         if restored == 0:
@@ -130,14 +193,18 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
 
     state["enemy_hp"] = max(0, state["enemy_hp"] - power)
     if state["enemy_hp"] == 0 and state["stage"] == 1:
-        return _end(state, players, "complete", "Страж повержен. Маяк снова горит, отряд вернулся с наградой!", now)
+        return _end(state, players, "complete", victory, now)
     if state["round"] >= MAX_ROUNDS:
         return _end(state, players, "failed", "Начался шторм, и отряду пришлось вернуться.", now)
 
     if state["enemy_hp"] == 0:
         _set_enemy(state, 1)
-        note = "Дозорный повержен. Страж Штормового створа преградил дорогу к маяку."
+        note = transition
     else:
+        if scout_attacked:
+            state["mark_until"] = state["round"] + SCOUT_MARK_ROUNDS
+        elif state.get("mark_until", 0) <= state["round"]:
+            state.pop("mark_until", None)
         targets = list(live) if hits_party else [list(live)[(state["round"] - 1) % len(live)]]
         damage = 0
         for key in targets:
@@ -194,10 +261,11 @@ def _lobby_action(state: dict, players: dict[int, dict], actor_id: int, action: 
             if now < ready_time:
                 raise RpgError(f"<@{user_id}> сможет выйти в вылазку <t:{int(ready_time)}:R>.")
 
-    state["fighters"] = {str(user_id): _snapshot(players[user_id]) for user_id in members}
+    state["fighters"] = {str(user_id): _snapshot(players[user_id], now) for user_id in members}
     for user_id in members:
         players[user_id]["active_quest_id"] = state["quest_id"]
-    state.update(phase="combat", round=1, deadline=now + ROUND_SECONDS, log="Отряд вошёл в створ.")
+    intro, _, _ = ROUTE_LOG[state.get("route", "strait")]
+    state.update(phase="combat", round=1, deadline=now + ROUND_SECONDS, log=intro)
     _set_enemy(state, 0)
     return "Вылазка началась."
 
@@ -242,7 +310,8 @@ def apply_action(
 
 
 def describe(state: dict) -> str:
-    title = "**Экспедиция к Штормовому створу**"
+    route = state.get("route", "strait")
+    title = f"**Экспедиция «{QUEST_ROUTES[route]}»**"
     if state["phase"] == "lobby":
         members = ", ".join(f"<@{user_id}>" for user_id in state["member_ids"])
         return (
@@ -255,6 +324,13 @@ def describe(state: dict) -> str:
         return f"{title}\n{state['log']}"
 
     threat, _, _ = _enemy_turn(state)
+    effects = []
+    mark_until = state.get("mark_until", 0)
+    if mark_until >= state["round"]:
+        rounds = mark_until - state["round"] + 1
+        effects.append(f"Метка Следопыта: +{SCOUT_MARK_DAMAGE} к атаке отряда (раундов: {rounds}).")
+    if cover := state.get("reserve_cover", 0):
+        effects.append(f"Прикрытие Хранителя: −{cover} к входящему урону в этом раунде.")
     fighters = []
     for user_id, fighter in state["fighters"].items():
         if fighter["retreated"]:
@@ -263,14 +339,17 @@ def describe(state: dict) -> str:
             status = "выбыл"
         else:
             status = f"{fighter['hp']}/{fighter['max_hp']} здоровья"
+            if companion := COMPANIONS.get(fighter.get("companion")):
+                status += f" · спутник: {companion[0]}"
             if user_id in state["votes"]:
                 status += " · выбор сделан"
         fighters.append(f"<@{user_id}> — {status}")
     return "\n".join([
         title,
         f"**Раунд {state['round']}** · выбор до <t:{int(state['deadline'])}:t>",
-        f"{ENEMIES[state['stage']]} — **{state['enemy_hp']}/{state['enemy_max_hp']}** здоровья",
+        f"{ROUTE_ENEMIES[route][state['stage']]} — **{state['enemy_hp']}/{state['enemy_max_hp']}** здоровья",
         f"Следующее действие врага: **{threat}**.",
+        *effects,
         state["log"],
         *fighters,
     ])

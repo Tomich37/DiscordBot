@@ -12,6 +12,7 @@ class RpgError(ValueError):
 
 
 ROLES = {"guardian": "Хранитель", "scout": "Следопыт", "mystic": "Мистик"}
+BASE_HEALTH = {"guardian": 32, "scout": 26, "mystic": 26}
 APPROACHES = {"force": "Сила", "wit": "Смекалка", "ward": "Оберег"}
 LOCATIONS = {"shore": "Соляной берег", "grove": "Светлая роща", "ruins": "Руины маяка"}
 SLOTS = {"weapon": "Оружие", "armor": "Защита", "charm": "Талисман"}
@@ -36,6 +37,25 @@ class Item:
     approach: str = ""
     power: int = 0
     heal: int = 0
+
+
+@dataclass(frozen=True)
+class AdventureRules:
+    label: str
+    target_offset: int
+    success_xp: int
+    coins: int
+    failure_xp: int
+    damage_range: tuple[int, int]
+    cache_margin: int
+
+
+_ADVENTURE_RULES = {
+    "easy": AdventureRules("Лёгкая", -3, 10, 5, 3, (2, 5), 10),
+    "normal": AdventureRules("Обычная", 0, 16, 8, 5, (5, 10), 6),
+    "hard": AdventureRules("Сложная", 3, 25, 13, 6, (8, 14), 3),
+}
+DIFFICULTIES = {key: rules.label for key, rules in _ADVENTURE_RULES.items()}
 
 
 ITEMS = {
@@ -72,6 +92,7 @@ ENCOUNTERS = (
 )
 REST_INTERVAL = 300
 ABILITY_INTERVAL = 180
+CLASS_CHANGE_INTERVAL = 3600
 COMPANION_TRIP = 600
 PARTY_COOLDOWN_SECONDS = 300
 
@@ -87,7 +108,7 @@ def new_player(name: str, role: str) -> dict:
     if role not in ROLES:
         raise RpgError("Выберите один из доступных классов.")
 
-    max_hp = 32 if role == "guardian" else 26
+    max_hp = BASE_HEALTH[role]
     return {
         "name": name,
         "role": role,
@@ -174,26 +195,26 @@ def _health_check(player: dict) -> None:
         raise RpgError("Здоровье на нуле. Отдохните или восстановите здоровье припасами.")
 
 
-def _adventure(player: dict, approach: str, now: float, rng) -> str:
+def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, rng) -> str:
     _health_check(player)
     _ready(player, "journey", now)
     story, targets = rng.choice(ENCOUNTERS)
-    difficulty = targets[approach] + min(6, (player["level"] - 1) // 2)
+    target = targets[approach] + min(6, (player["level"] - 1) // 2) + rules.target_offset
     ability = player.pop("prepared_ability", False)
     role = player["role"]
     ability_bonus = (4 if role == "scout" else 2) if ability else 0
     score = rng.randint(1, 16) + approach_bonus(player, approach) + ability_bonus
     player["cooldowns"]["journey"] = now + 35
-    if score >= difficulty:
-        loot = "cache" if score - difficulty >= 6 else rng.choice(("driftwood", "glowleaf", "copper"))
-        coins = 12 if ability and role == "scout" else 8
-        outcome = f"Вы справились с помощью подхода «{APPROACHES[approach]}» ({score}/{difficulty})."
-        result = award(player, 16, coins, loot)
+    if score >= target:
+        loot = "cache" if score - target >= rules.cache_margin else rng.choice(("driftwood", "glowleaf", "copper"))
+        coins = rules.coins + (4 if ability and role == "scout" else 0)
+        outcome = f"Вы справились с помощью подхода «{APPROACHES[approach]}» ({score}/{target})."
+        result = award(player, rules.success_xp, coins, loot)
     else:
         shield = 4 if ability and role == "guardian" else 0
-        damage = hurt(player, rng.randint(5, 10) - shield)
-        outcome = f"Попытка сорвалась ({score}/{difficulty}). Потеряно здоровья: {damage}."
-        result = award(player, 5, 0)
+        damage = hurt(player, rng.randint(*rules.damage_range) - shield)
+        outcome = f"Попытка сорвалась ({score}/{target}). Потеряно здоровья: {damage}."
+        result = award(player, rules.failure_xp, 0)
     if ability:
         outcome += f" Сработало умение «{ABILITIES[role][0]}»."
     if ability and role == "mystic":
@@ -201,7 +222,7 @@ def _adventure(player: dict, approach: str, now: float, rng) -> str:
         player["hp"] += healing
         if healing:
             result += f" Восстановлено здоровья: {healing}."
-    return f"{story}\n{outcome}\n{result}"
+    return f"**Сложность: {rules.label}**\n{story}\n{outcome}\n{result}"
 
 
 def _ability(player: dict, now: float) -> str:
@@ -213,6 +234,25 @@ def _ability(player: dict, now: float) -> str:
     player["cooldowns"]["ability"] = now + ABILITY_INTERVAL
     name, effect = ABILITIES[player["role"]]
     return f"Подготовлено умение «{name}». В следующем одиночном приключении вы получите {effect}."
+
+
+def _change_class(player: dict, role: str, now: float) -> str:
+    previous_role = player["role"]
+    if role == previous_role:
+        raise RpgError("У вас уже выбран этот класс.")
+    if player.get("active_quest_id"):
+        raise RpgError("Сменить класс можно после завершения квеста с боссом.")
+    _ready(player, "class_change", now)
+
+    previous_max = player["max_hp"]
+    new_max = previous_max - BASE_HEALTH[previous_role] + BASE_HEALTH[role]
+    # Сохраняем здоровье пропорционально с округлением вниз, чтобы смена не лечила раны.
+    player["hp"] = max(1, player["hp"] * new_max // previous_max) if player["hp"] else 0
+    player["max_hp"] = new_max
+    player["role"] = role
+    player["cooldowns"]["class_change"] = now + CLASS_CHANGE_INTERVAL
+    player.pop("prepared_ability", None)
+    return f"Ваш новый класс — **{ROLES[role]}**. Здоровье: {player['hp']}/{new_max}."
 
 
 def _companion_adopt(player: dict, choice: str) -> str:
@@ -248,6 +288,8 @@ def companion_status(player: dict, *, now: float | None = None) -> str:
 
 def _companion_send(player: dict, now: float) -> str:
     companion = _companion(player)
+    if player.get("active_quest_id"):
+        raise RpgError("Спутника можно отправить за припасами после завершения квеста с боссом.")
     returns_at = companion["returns_at"]
     if returns_at is not None:
         if returns_at <= now:
@@ -373,6 +415,8 @@ def choices(action: str) -> dict[str, str]:
     """Даёт справочник вариантов для параметра команды."""
     if action in ("adventure", "train"):
         return APPROACHES.copy()
+    if action == "class":
+        return ROLES.copy()
     if action == "explore":
         return LOCATIONS.copy()
     if action == "unequip":
@@ -427,7 +471,15 @@ ITEM_ACTIONS = {
 }
 
 
-def act(player: dict, action: str, choice: str | None = None, *, now: float | None = None, rng=random) -> str:
+def act(
+    player: dict,
+    action: str,
+    choice: str | None = None,
+    *,
+    difficulty: str = "normal",
+    now: float | None = None,
+    rng=random,
+) -> str:
     """Проверяет параметры и применяет одно игровое действие."""
     options = choices(action)
     if options and choice not in options:
@@ -435,7 +487,12 @@ def act(player: dict, action: str, choice: str | None = None, *, now: float | No
     if now is None:
         now = time.time()
     if action == "adventure":
-        return _adventure(player, choice, now, rng)
+        rules = _ADVENTURE_RULES.get(difficulty)
+        if rules is None:
+            raise RpgError("Выберите один из доступных уровней сложности.")
+        return _adventure(player, choice, rules, now, rng)
+    if action == "class":
+        return _change_class(player, choice, now)
     if action == "explore":
         return _explore(player, choice, now, rng)
     if action == "ability":

@@ -34,6 +34,7 @@ EPHEMERAL_SLASH_COMMANDS = frozenset({
     "rpg ability",
     "rpg buy",
     "rpg chest",
+    "rpg class",
     "rpg companion adopt",
     "rpg companion collect",
     "rpg companion send",

@@ -21,6 +21,12 @@ class QuestStorageDouble:
     async def get(self, guild_id, channel_id):
         return deepcopy(self.state)
 
+    async def create(self, guild_id, channel_id, state):
+        if self.state is not None and self.state["phase"] in {"lobby", "combat"}:
+            return False
+        self.state = deepcopy(state)
+        return True
+
     async def due(self, now):
         if self.state["deadline"] is not None and self.state["deadline"] <= now:
             return [(1, 2, self.state["quest_id"])]
@@ -127,3 +133,21 @@ class QuestUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.storage.state["message_id"], 32)
         self.assertEqual(self.storage.state["phase"], "failed")
         self.assertEqual(replacement.edit.await_args.kwargs["components"], [])
+
+    async def test_route_changes_only_when_new_quest_is_created(self):
+        inter = self.interaction(11)
+        replacement = SimpleNamespace(id=32, edit=AsyncMock())
+        inter.channel = SimpleNamespace(send=AsyncMock(return_value=replacement))
+        self.controller.players = SimpleNamespace(get=AsyncMock(return_value=self.storage.players[11]))
+
+        with patch("app.modules.rpg_quest_ui.time.time", return_value=3):
+            status = await self.controller._open_panel(inter, True, "reef")
+        self.assertIn("при создании следующего сбора", status)
+        self.assertEqual(self.storage.state.get("route", "strait"), "strait")
+        inter.channel.send.assert_not_awaited()
+
+        with patch("app.modules.rpg_quest_ui.time.time", return_value=self.storage.state["deadline"]):
+            status = await self.controller._open_panel(inter, True, "reef")
+        self.assertIn("/1/2/32", status)
+        self.assertEqual(self.storage.state["route"], "reef")
+        self.assertIn("Риф стеклянных фонарей", replacement.edit.await_args.kwargs["embed"].description)

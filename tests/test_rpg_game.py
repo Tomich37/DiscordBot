@@ -38,6 +38,62 @@ class RpgGameTests(unittest.TestCase):
         self.assertEqual(self.player["skill_points"], 1)
         self.assertEqual(approach_bonus(self.player, "force"), 4)
 
+    def test_adventure_difficulty_changes_success_threshold_and_payout(self):
+        helpers = {mode: deepcopy(self.player) for mode in ("easy", "normal", "hard")}
+        for mode, player in helpers.items():
+            act(player, "adventure", "force", difficulty=mode, now=1000, rng=FirstChoice(16))
+        self.assertEqual([hero["xp"] for hero in helpers.values()], [10, 16, 25])
+        self.assertEqual([hero["coins"] for hero in helpers.values()], [19, 22, 27])
+
+        easy, hard = deepcopy(self.player), deepcopy(self.player)
+        act(easy, "adventure", "force", difficulty="easy", now=1000, rng=FirstChoice(7))
+        act(hard, "adventure", "force", difficulty="hard", now=1000, rng=FirstChoice(7))
+        self.assertEqual(easy["hp"], easy["max_hp"])
+        self.assertEqual(hard["hp"], hard["max_hp"] - 8)
+
+    def test_default_adventure_matches_normal_and_unknown_difficulty_does_not_mutate(self):
+        explicit, implicit = deepcopy(self.player), deepcopy(self.player)
+        self.assertEqual(
+            act(explicit, "adventure", "force", difficulty="normal", now=1000, rng=FirstChoice(12)),
+            act(implicit, "adventure", "force", now=1000, rng=FirstChoice(12)),
+        )
+        self.assertEqual(explicit, implicit)
+        original = deepcopy(self.player)
+        with self.assertRaises(RpgError):
+            act(self.player, "adventure", "force", difficulty="extreme", now=1000)
+        self.assertEqual(self.player, original)
+
+    def test_class_change_preserves_progress_and_does_not_heal(self):
+        award(self.player, xp=50, coins=25)
+        hurt(self.player, 16)
+        self.player["equipment"]["armor"] = "coat"
+        act(self.player, "ability", now=999)
+        before = deepcopy(self.player)
+
+        act(self.player, "class", "mystic", now=1000)
+
+        self.assertEqual((self.player["role"], self.player["hp"], self.player["max_hp"]), ("mystic", 15, 29))
+        self.assertNotIn("prepared_ability", self.player)
+        for field in ("xp", "level", "inventory", "equipment", "coins", "skill_points", "skill"):
+            self.assertEqual(self.player[field], before[field])
+        self.assertEqual(self.player["cooldowns"]["ability"], before["cooldowns"]["ability"])
+        with self.assertRaises(RpgError):
+            act(self.player, "class", "guardian", now=4599.9)
+        act(self.player, "class", "guardian", now=4600)
+        self.assertLessEqual(self.player["hp"], before["hp"])
+
+    def test_class_cannot_be_changed_in_active_quest_or_revive_a_fallen_player(self):
+        self.player["active_quest_id"] = "quest"
+        before = deepcopy(self.player)
+        with self.assertRaises(RpgError):
+            act(self.player, "class", "mystic", now=1000)
+        self.assertEqual(self.player, before)
+
+        self.player.pop("active_quest_id")
+        self.player["hp"] = 0
+        act(self.player, "class", "mystic", now=1000)
+        self.assertEqual(self.player["hp"], 0)
+
     def test_invalid_name_and_independent_starting_bags(self):
         with self.assertRaises(RpgError):
             new_player("<@123>", "guardian")
@@ -121,6 +177,14 @@ class RpgGameTests(unittest.TestCase):
         act(mystic, "ability", now=1000)
         act(mystic, "adventure", "ward", now=1000, rng=FirstChoice(16))
         self.assertEqual(mystic["hp"], mystic["max_hp"] - 4)
+
+    def test_companion_cannot_leave_while_player_is_in_boss_quest(self):
+        hero = new_player("Мира", "mystic")
+        act(hero, "companion_adopt", "moth", now=1000)
+        hero["active_quest_id"] = "boss-quest"
+        with self.assertRaises(RpgError):
+            act(hero, "companion_send", now=1000)
+        self.assertIsNone(hero["companion"]["returns_at"])
 
     def test_companion_trip_collection_boundary_and_replay(self):
         act(self.player, "companion_adopt", "otter", now=1000)

@@ -99,6 +99,83 @@ class RpgQuestGameTests(unittest.TestCase):
         self.assertEqual(self.quest["fighters"]["1"]["hp"], 20 + 5 - (7 - 5))
         self.assertIn("Восстановлено здоровья: 5", describe(self.quest))
 
+    def test_scout_marks_for_next_round_and_next_enemy_is_not_marked(self):
+        self.start()
+        self.act(1, "guard")
+        self.act(2, "attack")
+        self.assertIn("Метка Следопыта: +2", describe(self.quest))
+        self.assertEqual(self.quest["enemy_hp"], 10)
+        # Даже если Следопыт защищается, ранее нанесённая метка помогает атаке Хранителя.
+        self.act(1, "attack")
+        self.act(2, "guard")
+        self.assertEqual(self.quest["stage"], 1)
+        self.assertNotIn("Метка Следопыта", describe(self.quest))
+
+    def test_guardian_and_companions_support_party_across_rounds(self):
+        self.players[1]["companion"] = {"kind": "otter", "returns_at": 1010}
+        self.players[2]["companion"] = {"kind": "tern", "returns_at": 1100}
+        self.start()
+        self.assertIn("Речная выдра", describe(self.quest))
+        self.assertNotIn("Пёстрая крачка", describe(self.quest))
+        self.act(1, "guard")
+        self.act(2, "attack")
+        self.assertEqual(self.quest["enemy_hp"], 10)
+        self.assertEqual(self.quest["fighters"]["1"]["hp"], 31)
+        self.assertIn("Прикрытие Хранителя", describe(self.quest))
+        # Следующий раунд снимает запас прикрытия даже при переходе к боссу.
+        self.act(1, "attack")
+        self.act(2, "attack")
+        self.assertNotIn("Прикрытие Хранителя", describe(self.quest))
+
+    def test_old_saved_quest_with_no_route_or_effects_uses_strait(self):
+        self.start()
+        del self.quest["route"]
+        self.quest = json.loads(json.dumps(self.quest))
+        self.assertIn("Соляной дозорный", describe(self.quest))
+        self.act(1, "attack")
+        self.act(2, "attack")
+        self.assertEqual(self.quest["round"], 2)
+
+    def test_scout_mark_expires_after_two_rounds_without_repeat_attack(self):
+        self.start()
+        self.act(1, "guard")
+        self.act(2, "attack")
+        for remaining in (2, 1):
+            self.assertIn(f"(раундов: {remaining})", describe(self.quest))
+            self.act(1, "guard")
+            self.act(2, "guard")
+        self.assertNotIn("Метка Следопыта", describe(self.quest))
+
+    def test_moth_increases_mystic_healing(self):
+        self.players[1]["hp"] = 20
+        self.players[2] = new_player("Заря", "mystic")
+        self.players[2]["companion"] = {"kind": "moth", "returns_at": None}
+        self.start()
+        self.act(1, "guard")
+        self.act(2, "support")
+        self.assertEqual(self.quest["fighters"]["1"]["hp"], 20 + 6 - (7 - 5))
+
+    def test_reef_has_own_enemies_telegraphs_and_loot(self):
+        self.quest = new_quest(1, 1000, route="reef")
+        self.start()
+        self.assertIn("Фонарная стая", describe(self.quest))
+        self.assertIn("Рой осколков по всему отряду", describe(self.quest))
+        saw_boss = False
+        for _ in range(10):
+            if self.quest["phase"] != "combat":
+                break
+            panel = describe(self.quest)
+            if "Хрустальная скатница" in panel:
+                saw_boss = True
+            current_round = self.quest["round"]
+            for key, fighter in self.quest["fighters"].items():
+                if fighter["hp"] > 0:
+                    self.act(int(key), "attack", expected_round=current_round)
+        self.assertTrue(saw_boss)
+        self.assertEqual(self.quest["phase"], "complete")
+        self.assertEqual(self.players[1]["inventory"]["beacon_shard"], 1)
+        self.assertNotIn("cache", self.players[1]["inventory"])
+
     def test_retreat_releases_reservation_and_sets_shared_cooldown(self):
         self.start()
         for key in self.quest["member_ids"]:

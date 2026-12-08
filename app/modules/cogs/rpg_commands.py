@@ -4,11 +4,13 @@ from disnake.ext import commands
 from app.modules import rpg_game
 from app.modules.cogs.help_commands import HelpPaginationView
 from app.modules.interaction_response import (
+    defer_interaction,
     get_interaction_command_name,
     send_interaction_response,
 )
 from app.modules.rpg_help import TUTORIAL_PAGES
 from app.modules.rpg_party import launch_party
+from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_quest_ui import QuestController
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import launch_trade
@@ -29,6 +31,53 @@ def _search_choices(labels: dict[str, str], current: str) -> dict[str, str]:
         if query in label.casefold() or query in key.casefold()
     ]
     return dict(matches[:25])
+
+
+class ClassChangeConfirmation(disnake.ui.View):
+    def __init__(self, storage, guild_id, author_id, current_role, new_role):
+        super().__init__(timeout=60)
+        self.storage = storage
+        self.guild_id = guild_id
+        self.author_id = author_id
+        self.current_role = current_role
+        self.new_role = new_role
+
+    async def interaction_check(self, inter: disnake.MessageInteraction) -> bool:
+        if inter.author.id == self.author_id and inter.guild_id == self.guild_id:
+            return True
+        await inter.response.send_message("Подтверждение доступно только автору команды.", ephemeral=True)
+        return False
+
+    async def _claim(self, inter: disnake.MessageInteraction) -> bool:
+        # Подтверждаем клик до операции с БД и закрываем выбор для параллельных нажатий.
+        if not await defer_interaction(inter, inter.bot.logger, "смены класса RPG"):
+            return False
+        if self.is_finished():
+            return False
+        self.stop()
+        return True
+
+    @disnake.ui.button(label="Сменить класс", style=disnake.ButtonStyle.primary)
+    async def confirm(self, button: disnake.ui.Button, inter: disnake.MessageInteraction):
+        if not await self._claim(inter):
+            return
+
+        def change_class(player):
+            if player["role"] != self.current_role:
+                raise rpg_game.RpgError("Класс уже изменился. Откройте новое подтверждение через `/rpg class`.")
+            return rpg_game.act(player, "class", self.new_role)
+
+        try:
+            result = await self.storage.mutate(self.guild_id, self.author_id, change_class)
+        except rpg_game.RpgError as error:
+            result = str(error)
+
+        await inter.edit_original_response(content=result or _NO_CHARACTER, view=None)
+
+    @disnake.ui.button(label="Отмена", style=disnake.ButtonStyle.secondary)
+    async def cancel(self, button: disnake.ui.Button, inter: disnake.MessageInteraction):
+        if await self._claim(inter):
+            await inter.edit_original_response(content="Смена класса отменена.", view=None)
 
 
 class RpgCommands(commands.Cog):
@@ -58,12 +107,12 @@ class RpgCommands(commands.Cog):
     async def _get_player(self, inter):
         return await self.storage.get(inter.guild_id, inter.author.id)
 
-    async def _action(self, inter, action: str, choice: str | None = None):
+    async def _action(self, inter, action: str, choice: str | None = None, **options):
         try:
             result = await self.storage.mutate(
                 inter.guild_id,
                 inter.author.id,
-                lambda player: rpg_game.act(player, action, choice),
+                lambda player: rpg_game.act(player, action, choice, **options),
             )
         except rpg_game.RpgError as error:
             await self._reply(inter, str(error))
@@ -125,6 +174,31 @@ class RpgCommands(commands.Cog):
         player = await self._get_player(inter)
         await self._reply(inter, _NO_CHARACTER if player is None else rpg_game.inventory(player))
 
+    @rpg.sub_command(name="class", description="Сменить класс персонажа")
+    async def rpg_class(
+        self,
+        inter: disnake.GuildCommandInteraction,
+        role: str = commands.Param(description="Новый класс", choices=_discord_choices(rpg_game.ROLES)),
+    ):
+        player = await self._get_player(inter)
+        if player is None:
+            await self._reply(inter, _NO_CHARACTER)
+            return
+        current_role = player["role"]
+        if current_role == role:
+            await self._reply(inter, "У вашего персонажа уже этот класс.")
+            return
+        view = ClassChangeConfirmation(self.storage, inter.guild_id, inter.author.id, current_role, role)
+        await send_interaction_response(
+            inter,
+            f"Сменить класс с «{rpg_game.ROLES[current_role]}» на «{rpg_game.ROLES[role]}»?\n"
+            "Опыт, навыки, монеты и предметы сохранятся. Здоровье пересчитается пропорционально новому максимуму. "
+            "Подготовленное умение сбросится. Менять класс можно раз в час, вне активного квеста.\n\n"
+            "Подтвердите смену в течение минуты.",
+            view=view,
+            ephemeral=True,
+        )
+
     @rpg.sub_command(name="adventure", description="Отправиться в одиночное приключение")
     async def rpg_adventure(
         self,
@@ -133,8 +207,13 @@ class RpgCommands(commands.Cog):
             description="Как действовать",
             choices=_discord_choices(rpg_game.APPROACHES),
         ),
+        difficulty: str = commands.Param(
+            default="normal",
+            description="Сложность приключения",
+            choices=_discord_choices(rpg_game.DIFFICULTIES),
+        ),
     ):
-        await self._action(inter, "adventure", approach)
+        await self._action(inter, "adventure", approach, difficulty=difficulty)
 
     @rpg.sub_command(name="explore", description="Исследовать местность и собрать находки")
     async def rpg_explore(
@@ -269,8 +348,13 @@ class RpgCommands(commands.Cog):
         self,
         inter: disnake.GuildCommandInteraction,
         new: bool = commands.Param(default=False, description="Начать новый квест, если прошлый завершён"),
+        route: str | None = commands.Param(
+            default=None,
+            description="Маршрут для нового квеста",
+            choices=_discord_choices(QUEST_ROUTES),
+        ),
     ):
-        await self.quest.open(inter, new)
+        await self.quest.open(inter, new, route)
 
     @rpg.sub_command(name="leaderboard", description="Показать лучших персонажей сервера")
     async def rpg_leaderboard(self, inter: disnake.GuildCommandInteraction):

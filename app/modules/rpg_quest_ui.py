@@ -44,8 +44,11 @@ def build_panel(state: dict) -> dict:
     if phase == "combat":
         embed.add_field(
             name="Действия отряда",
-            value="**Атака** наносит урон, **Защита** прикрывает отряд, **Помощь** лечит самого раненого союзника. "
-                  "**Отступить** позволяет выйти из боя.",
+            value=(
+                "**Атака** наносит урон, **Защита** прикрывает отряд, **Помощь** лечит самого раненого союзника. "
+                "**Отступить** позволяет выйти из боя.\n"
+                "Следопыт отмечает цель атакой. Хранитель дольше держит прикрытие, Мистик сильнее лечит."
+            ),
             inline=False,
         )
     buttons = {"lobby": _LOBBY_BUTTONS, "combat": _COMBAT_BUTTONS}.get(phase, ())
@@ -101,16 +104,16 @@ class QuestController:
         result = await self.quests.mutate(guild_id, channel_id, state["quest_id"], finish_expired)
         return result[0] if result is not None else await self.quests.get(guild_id, channel_id)
 
-    async def open(self, inter, start_new):
+    async def open(self, inter, start_new, route=None):
         try:
-            status = await self._open_panel(inter, start_new)
+            status = await self._open_panel(inter, start_new, route)
         except RpgError as error:
             status = str(error)
         except (disnake.Forbidden, disnake.NotFound):
             status = "Не удалось опубликовать панель. Проверьте, может ли бот отправлять сообщения и вставлять ссылки в этом канале."
         await send_interaction_response(inter, status, ephemeral=True, allowed_mentions=_NO_MENTIONS)
 
-    async def _open_panel(self, inter, start_new):
+    async def _open_panel(self, inter, start_new, route=None):
         guild_id, channel_id = inter.guild_id, inter.channel_id
         async with self._lock_for(guild_id, channel_id):
             state = await self.quests.get(guild_id, channel_id)
@@ -119,7 +122,7 @@ class QuestController:
             if state is None or (start_new and state["phase"] not in _ACTIVE_PHASES):
                 if await self.players.get(guild_id, inter.author.id) is None:
                     raise RpgError("Для начала квеста создайте персонажа командой `/rpg create`.")
-                state = new_quest(inter.author.id, time.time())
+                state = new_quest(inter.author.id, time.time(), route=route if route is not None else "strait")
                 if not await self.quests.create(guild_id, channel_id, state):
                     state = await self.quests.get(guild_id, channel_id)
 
@@ -134,6 +137,8 @@ class QuestController:
             url = self._message_url(guild_id, channel_id, message_id)
             if state["phase"] not in _ACTIVE_PHASES:
                 return f"[Итоги прошлого квеста]({url}). Чтобы начать следующий, вызовите `/rpg quest` с параметром `new: True`."
+            if route is not None and route != state.get("route", "strait"):
+                return f"[Открыть панель квеста]({url}). Маршрут можно выбрать при создании следующего сбора."
             return f"[Открыть панель квеста]({url})"
 
     async def _publish_panel(self, channel, guild_id, channel_id, state):

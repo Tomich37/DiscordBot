@@ -1,11 +1,12 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from app.modules.cogs.help_commands import COMMANDS_INFO, Help
 from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.interaction_response import acknowledge_slash_command
-from app.modules.rpg_game import ROLES
+from app.modules.rpg_game import DIFFICULTIES, ROLES, new_player
 
 
 class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -61,6 +62,10 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
             {choice.value: choice.name for choice in role_option.choices},
             ROLES,
         )
+        adventure = RpgCommands.rpg.children["adventure"]
+        difficulty_option = adventure.body.options[1]
+        self.assertFalse(difficulty_option.required)
+        self.assertEqual({choice.value: choice.name for choice in difficulty_option.choices}, DIFFICULTIES)
         for action, option in [
             ("equip", "item"),
             ("use", "item"),
@@ -91,6 +96,51 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(player["name"], "Веста")
         self.assertIn("уже есть персонаж", interaction.send.await_args.args[0])
         self.assertTrue(interaction.send.await_args.kwargs["ephemeral"])
+
+    async def test_class_change_waits_for_confirmation_and_runs_once(self):
+        hero = new_player("Веста", "guardian")
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None), logger=Mock())
+        cog = RpgCommands(bot)
+        cog.storage = SimpleNamespace(
+            get=AsyncMock(return_value=hero),
+            mutate=AsyncMock(side_effect=lambda guild, user, action: action(hero)),
+        )
+        interaction = SimpleNamespace(id=1, guild_id=101, author=SimpleNamespace(id=202), bot=bot, send=AsyncMock())
+        await RpgCommands.rpg_class.callback(cog, interaction, "mystic")
+        cog.storage.mutate.assert_not_awaited()
+        self.assertTrue(interaction.send.await_args.kwargs["ephemeral"])
+        view = interaction.send.await_args.kwargs["view"]
+
+        clicks = [
+            SimpleNamespace(
+                id=number, bot=bot, guild_id=101, author=interaction.author,
+                response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock(),
+            )
+            for number in (2, 3)
+        ]
+        await asyncio.gather(*(view.confirm.callback(click) for click in clicks))
+        cog.storage.mutate.assert_awaited_once()
+        self.assertEqual(cog.storage.mutate.await_args.args[:2], (101, 202))
+        self.assertEqual(hero["role"], "mystic")
+        self.assertEqual(sum(click.edit_original_response.await_count for click in clicks), 1)
+
+    async def test_class_change_rejects_stale_confirmation(self):
+        hero = new_player("Веста", "guardian")
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None), logger=Mock())
+        cog = RpgCommands(bot)
+        cog.storage = SimpleNamespace(
+            get=AsyncMock(return_value=hero),
+            mutate=AsyncMock(side_effect=lambda guild, user, action: action(hero)),
+        )
+        interaction = SimpleNamespace(id=1, guild_id=101, author=SimpleNamespace(id=202), bot=bot, send=AsyncMock())
+        await RpgCommands.rpg_class.callback(cog, interaction, "mystic")
+        view = interaction.send.await_args.kwargs["view"]
+        hero["role"] = "scout"
+        interaction.response = SimpleNamespace(defer=AsyncMock())
+        interaction.edit_original_response = AsyncMock()
+        await view.confirm.callback(interaction)
+        self.assertEqual(hero["role"], "scout")
+        self.assertIn("Класс уже изменился", interaction.edit_original_response.await_args.kwargs["content"])
 
     async def test_only_shared_commands_are_acknowledged_publicly(self):
         bot = SimpleNamespace(_deferred_interactions={})
