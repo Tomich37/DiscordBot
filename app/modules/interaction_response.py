@@ -42,6 +42,7 @@ EPHEMERAL_SLASH_COMMANDS = frozenset({
     "rpg craft",
     "rpg create",
     "rpg equip",
+    "rpg expedition",
     "rpg explore",
     "rpg inventory",
     "rpg profile",

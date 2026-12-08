@@ -8,6 +8,8 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
 from app.modules.alchemy_connect import RpgPlayer
+from app.modules.rpg_expedition_game import expedition_action, expedition_panel
+from app.modules.rpg_game import RpgError, act, new_player
 from app.modules.rpg_storage import RpgStorage
 
 
@@ -64,6 +66,38 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await self.storage.mutate(1, 2, reward), "Предмет получен.")
         self.assertEqual(await self.storage.get(1, 2), {"inventory": {"pod": 2}})
+
+    async def test_resumed_expedition_provides_material_for_crafting_once(self):
+        await self.storage.create(1, 2, new_player("Мира", "scout"))
+
+        async def use(storage, action, token=None):
+            return await storage.mutate(
+                1, 2, lambda player: expedition_action(player, action, expected_token=token, now=1000)
+            )
+
+        await use(self.storage, "open")
+        for action in ("up", "gather"):
+            token = expedition_panel(await self.storage.get(1, 2))["token"]
+            await use(self.storage, action, token)
+
+        # Новый экземпляр читает сохранённые клетку и добычу из той же базы.
+        storage = RpgStorage(SimpleNamespace(session_factory=self._session))
+        token = expedition_panel(await storage.get(1, 2))["token"]
+        await use(storage, "open")
+        self.assertEqual(expedition_panel(await storage.get(1, 2))["token"], token)
+        self.assertNotIn("glowleaf", (await storage.get(1, 2))["inventory"])
+        for action in ("right", "gather", "return"):
+            token = expedition_panel(await storage.get(1, 2))["token"]
+            await use(storage, action, token)
+
+        with self.assertRaises(RpgError):
+            await use(storage, "return", token)
+        self.assertEqual((await storage.get(1, 2))["inventory"]["glowleaf"], 2)
+
+        await storage.mutate(1, 2, lambda player: act(player, "craft", "salve"))
+        inventory = (await storage.get(1, 2))["inventory"]
+        self.assertNotIn("glowleaf", inventory)
+        self.assertEqual(inventory["salve"], 2)
 
     async def test_party_reward_requires_all_players_and_rolls_back_on_error(self):
         await self.storage.create(1, 2, {"coins": 1})

@@ -8,6 +8,7 @@ from app.modules.interaction_response import (
     get_interaction_command_name,
     send_interaction_response,
 )
+from app.modules.rpg_expedition_ui import ExpeditionController
 from app.modules.rpg_help import TUTORIAL_PAGES
 from app.modules.rpg_party import launch_party
 from app.modules.rpg_quest_game import QUEST_ROUTES
@@ -84,6 +85,7 @@ class RpgCommands(commands.Cog):
     def __init__(self, bot):
         self.storage = RpgStorage(bot.async_db)
         self.quest = QuestController(bot, self.storage)
+        self.expedition = ExpeditionController(bot, self.storage)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -92,6 +94,7 @@ class RpgCommands(commands.Cog):
     @commands.Cog.listener()
     async def on_button_click(self, inter: disnake.MessageInteraction):
         await self.quest.on_button(inter)
+        await self.expedition.on_button(inter)
 
     def cog_unload(self):
         self.quest.stop_polling()
@@ -225,6 +228,10 @@ class RpgCommands(commands.Cog):
         ),
     ):
         await self._action(inter, "explore", location)
+
+    @rpg.sub_command(name="expedition", description="Открыть личную карту экспедиции")
+    async def rpg_expedition(self, inter: disnake.GuildCommandInteraction):
+        await self.expedition.open(inter)
 
     @rpg.sub_command(name="rest", description="Отдохнуть и восстановить здоровье")
     async def rpg_rest(self, inter: disnake.GuildCommandInteraction):

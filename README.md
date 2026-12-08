@@ -75,7 +75,7 @@ flowchart TD
 |---|---|
 | Справка и утилиты | `/help`, `/help_command`, `/ping`, `/profile`, `/leaderboard`, `/sport`, `/avatar`, `/banner`, `/server_info` |
 | Алхимия | `/alchemy_start`, `/daily`, `/balance`, `/alchemy_combine`, `/alchemy_inventory`, `/alchemy_recipes` |
-| RPG | `/rpg create`, `/rpg profile`, `/rpg adventure`, `/rpg explore`, `/rpg group` |
+| RPG | `/rpg create`, `/rpg profile`, `/rpg adventure`, `/rpg expedition`, `/rpg quest` |
 | Музыка | `/play`, `/skip`, `/stop`, `/pause`, `/resume`, `/queue`, `/leave` |
 | Публикации и файлы | `/convert`, `/anonimuska`, контекстные команды `Convert Video` и `Convert Video to GIF` |
 | Администрирование | `/role`, `/contest`, `/add_statistic`, `/recruitment_create`, `/giveaway_create`, `/add_anonimus_channel` |
@@ -217,6 +217,8 @@ docker compose down
 Создайте персонажа командой `/rpg create` и выберите класс. Его можно сменить через `/rpg class`, подтвердив выбор кнопкой. В `/rpg adventure` выбираются подход и сложность, а в `/rpg explore` — локация. `/rpg rest` восстанавливает здоровье, `/rpg train` развивает характеристики.
 
 Добыча появляется в `/rpg inventory`. Снаряжение можно надевать и снимать, расходники — применять, а материалы — использовать по рецептам `/rpg recipes`. Для торговли есть `/rpg shop`, `/rpg buy` и `/rpg sell`.
+
+Команда `/rpg expedition` открывает личную карту экспедиции. Перемещайтесь стрелками, осматривайте клетки и собирайте материалы кнопками. Добыча переносится в сумку после возвращения. Если закрыли панель или бот перезапустился, вызовите команду ещё раз, чтобы продолжить с сохранённой клетки.
 
 Через `/rpg trade` можно предложить обмен предметами другому игроку. Предметы переходят из одной сумки в другую после подтверждения получателем. `/rpg ability` активирует особый навык класса. У спутника есть собственные вылазки через `/rpg companion`. Серверный рейтинг открыт в `/rpg leaderboard`.
 
