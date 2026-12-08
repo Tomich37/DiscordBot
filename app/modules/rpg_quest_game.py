@@ -9,9 +9,9 @@ from app.modules.rpg_game import (
     PARTY_COOLDOWN_SECONDS,
     ROLE_APPROACH,
     RpgError,
+    _remove_item,
     approach_bonus,
     award,
-    remove_item,
 )
 
 
@@ -109,7 +109,7 @@ def _spend_supply(action: str, player: dict, live: dict[str, dict], votes: dict)
         raise RpgError("Кто-то из отряда уже подготовил оберег на этот раунд. Выберите другое действие.")
     if action == "balm" and all(fighter["hp"] >= fighter["max_hp"] for fighter in live.values()):
         raise RpgError("Все бойцы, которые ещё в строю, здоровы. Бальзам пока не нужен.")
-    remove_item(player, SUPPLY_ITEMS[action])
+    _remove_item(player, SUPPLY_ITEMS[action])
 
 
 def _enemy_turn(state: dict) -> tuple[str, int, bool]:
