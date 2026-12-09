@@ -11,6 +11,7 @@ from app.modules.rpg_game import (
     RpgError,
     _remove_item,
     approach_bonus,
+    armor_bonus,
     award,
     credit_loot,
     ensure_rest_finished,
@@ -74,14 +75,13 @@ def new_quest(owner_id: int, now: float, route: str = "strait") -> dict:
 
 
 def _snapshot(player: dict, now: float) -> dict:
-    armor = player["equipment"].get("armor")
     role = player["role"]
     fighter = {
         "role": role,
         "hp": player["hp"],
         "initial_hp": player["hp"],
         "max_hp": player["max_hp"],
-        "armor": ITEMS[armor].power if armor else 0,
+        "armor": armor_bonus(player),
         "power": 5 + min(6, max(0, approach_bonus(player, ROLE_APPROACH[role]))),
         "retreated": False,
     }

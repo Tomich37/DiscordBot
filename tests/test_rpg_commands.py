@@ -1,12 +1,13 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from app.modules.cogs.help_commands import COMMANDS_INFO, Help
 from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.interaction_response import acknowledge_slash_command
 from app.modules.rpg_game import CHEST_BATCH_LIMIT, CHEST_TYPES, DIFFICULTIES, ROLES, new_player
+from app.modules.rpg_trade import MAX_TRADE_PRICE
 
 
 class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -99,6 +100,23 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cog.storage.mutate.await_args.args[:2], (101, 202))
         self.assertEqual(hero["inventory"]["rare_cache"], 1)
         self.assertTrue(interaction.send.await_args.kwargs["ephemeral"])
+
+    async def test_trade_options_support_barter_or_total_sale_price(self):
+        trade_command = RpgCommands.rpg.children["trade"]
+        options = {option.name: option for option in trade_command.body.options}
+        self.assertEqual([option.name for option in options.values() if option.required], ["member", "offer"])
+        self.assertIn("request", trade_command.autocompleters)
+        self.assertEqual((options["price"].min_value, options["price"].max_value), (1, MAX_TRADE_PRICE))
+
+        cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
+        interaction = SimpleNamespace(guild_id=101)
+        buyer = SimpleNamespace(id=202)
+        with patch("app.modules.cogs.rpg_commands.launch_trade", new_callable=AsyncMock) as launch:
+            await trade_command.callback(cog, interaction, buyer, "copper", None, 2, 1, 25)
+            launch.assert_awaited_once_with(interaction, cog.storage, buyer, "copper", None, 2, 1, price=25)
+            launch.reset_mock()
+            await trade_command.callback(cog, interaction, buyer, "copper", "salve", 2, 3, None)
+            launch.assert_awaited_once_with(interaction, cog.storage, buyer, "copper", "salve", 2, 3, price=None)
 
     async def test_recipes_and_craft_suggestions_reflect_players_research(self):
         hero = new_player("Веста", "guardian")

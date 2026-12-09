@@ -17,7 +17,7 @@ from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_quest_ui import QuestController
 from app.modules.rpg_rest_ui import RestController
 from app.modules.rpg_storage import RpgStorage
-from app.modules.rpg_trade import launch_trade
+from app.modules.rpg_trade import MAX_TRADE_PRICE, launch_trade
 
 
 _NO_CHARACTER = "Сначала создайте персонажа командой `/rpg create`."
@@ -405,17 +405,24 @@ class RpgCommands(commands.Cog):
         ]
         await self._reply(inter, "**Лучшие персонажи сервера**\n" + "\n".join(rows), public=True)
 
-    @rpg.sub_command(name="trade", description="Предложить обмен предметами другому игроку")
+    @rpg.sub_command(name="trade", description="Предложить обмен или продажу предметов другому игроку")
     async def rpg_trade(
         self,
         inter: disnake.GuildCommandInteraction,
-        member: disnake.Member = commands.Param(description="С кем обменяться"),
+        member: disnake.Member = commands.Param(description="Кому предложить сделку"),
         offer: str = commands.Param(description="Что вы отдаёте"),
-        request: str = commands.Param(description="Что хотите получить"),
+        request: str | None = commands.Param(default=None, description="Что хотите получить при обмене"),
         offer_quantity: int = commands.Param(default=1, ge=1, le=99, description="Сколько предметов отдаёте"),
-        request_quantity: int = commands.Param(default=1, ge=1, le=99, description="Сколько предметов хотите получить"),
+        request_quantity: int = commands.Param(
+            default=1, ge=1, le=99, description="Сколько предметов хотите получить при обмене",
+        ),
+        price: int | None = commands.Param(
+            default=None, ge=1, le=MAX_TRADE_PRICE, description="Цена всех предметов в монетах при продаже",
+        ),
     ):
-        await launch_trade(inter, self.storage, member, offer, request, offer_quantity, request_quantity)
+        await launch_trade(
+            inter, self.storage, member, offer, request, offer_quantity, request_quantity, price=price,
+        )
 
     @rpg_trade.autocomplete("offer")
     async def autocomplete_trade_offer(self, inter: disnake.ApplicationCommandInteraction, current: str):

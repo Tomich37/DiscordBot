@@ -2,7 +2,7 @@ import json
 import unittest
 from copy import deepcopy
 
-from app.modules.rpg_game import RpgError, new_player
+from app.modules.rpg_game import RpgError, act as player_action, new_player
 from app.modules.rpg_quest_game import apply_action, describe, new_quest
 
 
@@ -58,6 +58,19 @@ class RpgQuestGameTests(unittest.TestCase):
             self.act(1, "start")
         self.assertEqual(self.quest["phase"], "lobby")
         self.assertNotIn("active_quest_id", self.players[1])
+
+    def test_quest_snapshot_uses_shield_or_two_handed_weapon(self):
+        hero = self.players[1]
+        hero["inventory"].update(coat=1, tide_shield=1, tideblade=1)
+        player_action(hero, "equip", "coat")
+        player_action(hero, "equip", "tide_shield")
+        player_action(hero, "equip", "tideblade")
+        self.assertEqual(hero["inventory"]["tide_shield"], 1)
+        player_action(hero, "equip", "tide_shield")
+
+        self.start()
+        self.assertEqual(self.quest["fighters"]["1"]["armor"], 4)
+        self.assertEqual(hero["inventory"]["tideblade"], 1)
 
     def test_duplicate_and_stale_round_votes_do_not_change_state(self):
         self.start()

@@ -17,7 +17,7 @@ ROLES = {"guardian": "Хранитель", "scout": "Следопыт", "mystic"
 BASE_HEALTH = {"guardian": 32, "scout": 26, "mystic": 26}
 APPROACHES = {"force": "Сила", "wit": "Смекалка", "ward": "Оберег"}
 LOCATIONS = {"shore": "Соляной берег", "grove": "Светлая роща", "ruins": "Руины маяка"}
-SLOTS = {"weapon": "Оружие", "armor": "Защита", "charm": "Талисман"}
+SLOTS = {"weapon": "Оружие", "offhand": "Щит", "armor": "Защита", "charm": "Талисман"}
 ROLE_APPROACH = {"guardian": "force", "scout": "wit", "mystic": "ward"}
 ABILITIES = {
     "guardian": ("Каменная стойка", "+2 к проверке и −4 к входящему урону при неудаче"),
@@ -39,6 +39,7 @@ class Item:
     approach: str = ""
     power: int = 0
     heal: int = 0
+    two_handed: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,8 +92,9 @@ ITEMS = {
     "spear": Item("Копьё дозорного", 32, "weapon", "force", 3),
     "sling": Item("Праща ловчего", 32, "weapon", "wit", 3),
     "coat": Item("Штормовой плащ", 28, "armor", power=2),
+    "tide_shield": Item("Щит берегового дозора", 22, "offhand", power=2),
     "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3),
-    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5),
+    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5, two_handed=True),
     "cache": Item("Опечатанный ларец", 12),
     "rare_cache": Item("Редкий ларец", 18),
     "epic_cache": Item("Эпический ларец", 28),
@@ -103,6 +105,7 @@ RECIPES = {
     "elixir": {"glowleaf": 2, "copper": 1},
     "sling": {"driftwood": 3, "glowleaf": 1},
     "lantern": {"glowleaf": 2, "copper": 3},
+    "tide_shield": {"driftwood": 2, "copper": 1},
     "tideblade": {"beacon_shard": 2, "copper": 3},
     "glow_essence": {"glowleaf": 2},
     "ward_tonic": {"glow_essence": 1, "copper": 1},
@@ -242,11 +245,15 @@ def approach_bonus(player: dict, approach: str) -> int:
     return player["skill"][approach] + class_bonus + item_bonus
 
 
+def armor_bonus(player: dict) -> int:
+    """Суммирует защиту плаща и щита для приключений и квестов."""
+    equipment = player["equipment"]
+    return sum(ITEMS[equipment[slot]].power for slot in ("armor", "offhand") if slot in equipment)
+
+
 def hurt(player: dict, amount: int) -> int:
     """Снижает здоровье с учётом защиты. Возвращает полученный урон."""
-    armor = player["equipment"].get("armor")
-    block = ITEMS[armor].power if armor else 0
-    damage = min(player["hp"], max(0, amount - block))
+    damage = min(player["hp"], max(0, amount - armor_bonus(player)))
     player["hp"] -= damage
     return damage
 
@@ -512,11 +519,29 @@ def _open_chest(player: dict, rarity: str, quantity: int, rng) -> str:
 def _equip(player: dict, key: str) -> str:
     item = ITEMS[key]
     _remove_item(player, key)
-    replaced = player["equipment"].get(item.slot)
-    if replaced:
-        _add_item(player, replaced)
-    player["equipment"][item.slot] = key
-    return f"Экипирован предмет «{item.name}»."
+    equipment = player["equipment"]
+    occupied_slots = [item.slot]
+    if item.two_handed:
+        occupied_slots.append("offhand")
+    elif item.slot == "offhand" and _has_two_handed_weapon(equipment):
+        occupied_slots.append("weapon")
+
+    returned = []
+    for slot in occupied_slots:
+        previous = equipment.pop(slot, None)
+        if previous is not None:
+            _add_item(player, previous)
+            returned.append(ITEMS[previous].name)
+    equipment[item.slot] = key
+    message = f"Экипирован предмет «{item.name}»."
+    if returned:
+        message += f" Возвращено в сумку: {', '.join(returned)}."
+    return message
+
+
+def _has_two_handed_weapon(equipment: dict[str, str]) -> bool:
+    weapon = equipment.get("weapon")
+    return weapon is not None and ITEMS[weapon].two_handed
 
 
 def _unequip(player: dict, slot: str) -> str:
@@ -620,7 +645,10 @@ def choices(action: str) -> dict[str, str]:
     if action == "sell":
         return {key: f"{item.name} (+{sell_price(key)} монет)" for key, item in ITEMS.items()}
     if action == "equip":
-        return {key: item.name for key, item in ITEMS.items() if item.slot}
+        return {
+            key: f"{item.name} (двуручное)" if item.two_handed else item.name
+            for key, item in ITEMS.items() if item.slot
+        }
     if action == "use":
         return {key: f"{item.name} (+{item.heal} здоровья)" for key, item in ITEMS.items() if item.heal}
     return {}
@@ -751,8 +779,13 @@ def inventory(player: dict) -> str:
         f"• {ITEMS[key].name} ×{count} (`{key}`)"
         for key, count in sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name)
     )
-    equipped = "\n".join(
-        f"• {label} — {ITEMS[player['equipment'][key]].name}" if key in player["equipment"] else f"• {label} — пусто"
-        for key, label in SLOTS.items()
-    )
-    return f"**Сумка**\n{bag or 'В сумке пусто.'}\n\n**Экипировка**\n{equipped}"
+    equipment = player["equipment"]
+    equipped = []
+    for slot, label in SLOTS.items():
+        if slot == "offhand" and _has_two_handed_weapon(equipment):
+            name = "занято двуручным оружием"
+        else:
+            key = equipment.get(slot)
+            name = ITEMS[key].name if key is not None else "пусто"
+        equipped.append(f"• {label} — {name}")
+    return f"**Сумка**\n{bag or 'В сумке пусто.'}\n\n**Экипировка**\n" + "\n".join(equipped)

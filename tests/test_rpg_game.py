@@ -8,11 +8,13 @@ from app.modules.rpg_game import (
     act,
     action_choices,
     approach_bonus,
+    armor_bonus,
     award,
     companion_status,
     credit_loot,
     ensure_rest_finished,
     hurt,
+    inventory,
     new_player,
     profile,
     recipes,
@@ -166,6 +168,51 @@ class RpgGameTests(unittest.TestCase):
         with self.assertRaisesRegex(RpgError, "на панели боя"):
             act(self.player, "use", "field_balm")
         self.assertEqual(self.player["inventory"]["field_balm"], 1)
+
+    def test_two_handed_and_shield_return_conflicting_equipment(self):
+        bag = self.player["inventory"]
+        equipment = self.player["equipment"]
+        bag.update(spear=1, tideblade=1, tide_shield=1, coat=1)
+        set_loot_filter(self.player, ["tide_shield", "tideblade"])
+
+        for item in ("spear", "coat", "tide_shield"):
+            act(self.player, "equip", item)
+        self.assertEqual(armor_bonus(self.player), 4)
+        self.assertEqual(hurt(self.player, 9), 5)
+
+        equipped = act(self.player, "equip", "tideblade")
+        self.assertIn("Щит берегового дозора", equipped)
+        self.assertEqual(equipment, {"weapon": "tideblade", "armor": "coat"})
+        self.assertEqual(bag["tide_shield"], 1)
+        self.assertEqual(bag["spear"], 1)
+        self.assertEqual(approach_bonus(self.player, "force"), 8)
+        self.assertEqual(armor_bonus(self.player), 2)
+
+        equipped = act(self.player, "equip", "tide_shield")
+        self.assertIn("Клинок прилива", equipped)
+        self.assertNotIn("weapon", equipment)
+        self.assertEqual(bag["tideblade"], 1)
+        self.assertEqual(armor_bonus(self.player), 4)
+        self.assertEqual(self.player["coins"], 14)
+
+        act(self.player, "unequip", "offhand")
+        self.assertEqual(bag["tide_shield"], 1)
+
+    def test_legacy_two_handed_save_needs_no_new_shield_field(self):
+        self.player["equipment"] = {"weapon": "tideblade", "armor": "coat"}
+        self.assertEqual(armor_bonus(self.player), 2)
+        self.assertIn("Щит — занято двуручным оружием", inventory(self.player))
+        self.assertEqual(approach_bonus(self.player, "force"), 8)
+        act(self.player, "unequip", "weapon")
+        self.assertIn("Щит — пусто", inventory(self.player))
+        self.assertEqual(self.player["inventory"]["tideblade"], 1)
+
+    def test_shield_crafting_uses_expedition_materials(self):
+        self.player["inventory"].update(driftwood=2, copper=1)
+        act(self.player, "craft", "tide_shield")
+        self.assertNotIn("driftwood", self.player["inventory"])
+        self.assertNotIn("copper", self.player["inventory"])
+        self.assertEqual(self.player["inventory"]["tide_shield"], 1)
 
     def test_buy_equip_unequip_and_sell_account_for_single_item(self):
         self.player["coins"] = 32

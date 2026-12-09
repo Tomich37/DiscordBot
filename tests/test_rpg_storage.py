@@ -11,6 +11,7 @@ from app.modules.alchemy_connect import RpgPlayer
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
 from app.modules.rpg_game import RpgError, act, new_player, set_loot_filter
 from app.modules.rpg_storage import RpgStorage
+from app.modules.rpg_trade import Trade
 
 
 class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +132,29 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["coins"], hero["coins"] + 2)
         self.assertEqual(after["xp"], hero["xp"] + 2)
         self.assertEqual(after["inventory"]["glowleaf"], 2)
+
+    async def test_paid_sales_debit_the_same_buyer_and_keep_items_despite_filter(self):
+        for user_id in (2, 3):
+            seller = new_player(f"Торговец {user_id}", "guardian")
+            seller["inventory"]["copper"] = 2
+            await self.storage.create(1, user_id, seller)
+        buyer = new_player("Мира", "scout")
+        set_loot_filter(buyer, ["copper"])
+        await self.storage.create(1, 4, buyer)
+
+        first = Trade(2, 4, "copper", None, 2, 1, price=10)
+        await self.storage.mutate_party(1, [2, 4], first.exchange)
+        buyer_after = await self.storage.get(1, 4)
+        self.assertEqual(buyer_after["coins"], 4)
+        self.assertEqual(buyer_after["inventory"]["copper"], 2)
+        self.assertEqual((await self.storage.get(1, 2))["coins"], 24)
+
+        seller_before = await self.storage.get(1, 3)
+        second = Trade(3, 4, "copper", None, 2, 1, price=10)
+        with self.assertRaises(RpgError):
+            await self.storage.mutate_party(1, [3, 4], second.exchange)
+        self.assertEqual(await self.storage.get(1, 4), buyer_after)
+        self.assertEqual(await self.storage.get(1, 3), seller_before)
 
     async def test_party_reward_requires_all_players_and_rolls_back_on_error(self):
         await self.storage.create(1, 2, {"coins": 1})
