@@ -3,6 +3,7 @@ import unittest
 from copy import deepcopy
 
 from app.modules.rpg_game import (
+    CHEST_BATCH_LIMIT,
     RpgError,
     act,
     action_choices,
@@ -56,6 +57,11 @@ class RpgGameTests(unittest.TestCase):
         act(hard, "adventure", "force", difficulty="hard", now=1000, rng=FirstChoice(7))
         self.assertEqual(easy["hp"], easy["max_hp"])
         self.assertEqual(hard["hp"], hard["max_hp"] - 8)
+
+    def test_strong_result_on_hard_adventure_gives_rare_chest(self):
+        act(self.player, "adventure", "force", difficulty="hard", now=1000, rng=FirstChoice(16))
+        self.assertEqual(self.player["inventory"].get("rare_cache"), 1)
+        self.assertNotIn("cache", self.player["inventory"])
 
     def test_default_adventure_matches_normal_and_unknown_difficulty_does_not_mutate(self):
         explicit, implicit = deepcopy(self.player), deepcopy(self.player)
@@ -245,6 +251,30 @@ class RpgGameTests(unittest.TestCase):
         act(self.player, "chest", rng=FirstChoice(16))
         self.assertNotIn("cache", self.player["inventory"])
         self.assertIn("elixir", self.player["inventory"])
+
+    def test_batch_chests_group_rewards_and_leave_other_rarities(self):
+        self.player["inventory"].update(cache=1, rare_cache=CHEST_BATCH_LIMIT, epic_cache=1)
+        coins = self.player["coins"]
+        result = act(self.player, "chest", "rare", quantity=CHEST_BATCH_LIMIT, rng=FirstChoice(16))
+        self.assertIn(f"Походный бальзам ×{CHEST_BATCH_LIMIT}", result)
+        self.assertEqual(self.player["coins"], coins + 11 * CHEST_BATCH_LIMIT)
+        self.assertEqual(self.player["inventory"], {
+            "salve": 1, "cache": 1, "epic_cache": 1, "field_balm": CHEST_BATCH_LIMIT
+        })
+        act(self.player, "chest", "epic", rng=FirstChoice(16))
+        self.assertNotIn("epic_cache", self.player["inventory"])
+        self.assertEqual(self.player["inventory"]["tideblade"], 1)
+
+    def test_chest_batch_rejects_bad_rarity_count_and_shortage_before_drawing(self):
+        self.player["inventory"]["rare_cache"] = 1
+        original = deepcopy(self.player)
+        for rarity, quantity in (
+            ("missing", 1), ("rare", 2), ("rare", 0), ("rare", True), ("rare", CHEST_BATCH_LIMIT + 1)
+        ):
+            with self.subTest(rarity=rarity, quantity=quantity):
+                with self.assertRaises(RpgError):
+                    act(self.player, "chest", rarity, quantity=quantity, rng=None)
+                self.assertEqual(self.player, original)
 
     def test_salve_requires_missing_health_and_is_consumed_once(self):
         with self.assertRaises(RpgError):

@@ -227,6 +227,23 @@ class RpgQuestGameTests(unittest.TestCase):
         self.assertEqual(self.quest["phase"], "complete")
         self.assertEqual(self.players[1]["inventory"]["beacon_shard"], 1)
         self.assertNotIn("cache", self.players[1]["inventory"])
+        for player in self.players.values():
+            self.assertEqual(player["inventory"]["epic_cache"], 1)
+
+        with self.assertRaises(RpgError):
+            self.act(1, "attack")
+        self.assertEqual(self.players[1]["inventory"]["epic_cache"], 1)
+
+    def test_reef_victory_with_retreat_has_only_regular_route_reward(self):
+        self.quest = new_quest(1, 1000, route="reef")
+        self.start()
+        self.quest.update(stage=1, enemy_hp=1)
+        self.act(1, "retreat")
+        self.act(2, "attack")
+
+        self.assertEqual(self.quest["phase"], "complete")
+        self.assertEqual(self.players[2]["inventory"]["beacon_shard"], 1)
+        self.assertNotIn("epic_cache", self.players[2]["inventory"])
 
     def test_retreat_releases_reservation_and_sets_shared_cooldown(self):
         self.start()

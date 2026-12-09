@@ -4,6 +4,7 @@ import math
 import random
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -49,14 +50,32 @@ class AdventureRules:
     failure_xp: int
     damage_range: tuple[int, int]
     cache_margin: int
+    cache_key: str = "cache"
 
 
 _ADVENTURE_RULES = {
     "easy": AdventureRules("Лёгкая", -3, 10, 5, 3, (2, 5), 10),
     "normal": AdventureRules("Обычная", 0, 16, 8, 5, (5, 10), 6),
-    "hard": AdventureRules("Сложная", 3, 25, 13, 6, (8, 14), 3),
+    "hard": AdventureRules("Сложная", 3, 25, 13, 6, (8, 14), 3, "rare_cache"),
 }
 DIFFICULTIES = {key: rules.label for key, rules in _ADVENTURE_RULES.items()}
+
+
+@dataclass(frozen=True)
+class ChestRules:
+    label: str
+    item_key: str
+    coins: int
+    loot: tuple[str, ...]
+
+
+_CHEST_RULES = {
+    "normal": ChestRules("Обычный", "cache", 7, ("elixir", "copper", "beacon_shard", "coat", "glowleaf")),
+    "rare": ChestRules("Редкий", "rare_cache", 11, ("field_balm", "ward_tonic", "beacon_shard", "lantern")),
+    "epic": ChestRules("Эпический", "epic_cache", 16, ("tideblade", "lantern", "ward_tonic", "field_balm")),
+}
+CHEST_TYPES = {key: rules.label for key, rules in _CHEST_RULES.items()}
+CHEST_BATCH_LIMIT = 10
 
 
 ITEMS = {
@@ -75,6 +94,8 @@ ITEMS = {
     "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3),
     "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5),
     "cache": Item("Опечатанный ларец", 12),
+    "rare_cache": Item("Редкий ларец", 18),
+    "epic_cache": Item("Эпический ларец", 28),
 }
 SHOP = ("salve", "elixir", "spear", "sling", "coat", "lantern")
 RECIPES = {
@@ -219,7 +240,11 @@ def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, r
     score = rng.randint(1, 16) + approach_bonus(player, approach) + ability_bonus
     player["cooldowns"]["journey"] = now + 35
     if score >= target:
-        loot = "cache" if score - target >= rules.cache_margin else rng.choice(("driftwood", "glowleaf", "copper"))
+        loot = (
+            rules.cache_key
+            if score - target >= rules.cache_margin
+            else rng.choice(("driftwood", "glowleaf", "copper"))
+        )
         coins = rules.coins + (4 if ability and role == "scout" else 0)
         outcome = f"Вы справились с помощью подхода «{APPROACHES[approach]}» ({score}/{target})."
         result = award(player, rules.success_xp, coins, loot)
@@ -414,10 +439,28 @@ def rest_action(
     return f"Привал начат. {_rest_progress(player, rest, now)}"
 
 
-def _open_chest(player: dict, rng) -> str:
-    _remove_item(player, "cache")
-    loot = rng.choice(("elixir", "copper", "beacon_shard", "coat", "glowleaf"))
-    return "Печать на ларце снята. " + award(player, 0, 7, loot)
+def _open_chest(player: dict, rarity: str, quantity: int, rng) -> str:
+    rules = _CHEST_RULES.get(rarity)
+    if rules is None:
+        raise RpgError("Выберите обычный, редкий или эпический ларец.")
+    if type(quantity) is not int or not 1 <= quantity <= CHEST_BATCH_LIMIT:
+        raise RpgError(f"За раз можно открыть от 1 до {CHEST_BATCH_LIMIT} ларцов.")
+    available = player["inventory"].get(rules.item_key, 0)
+    if quantity > available:
+        raise RpgError(f"В сумке ларцов «{ITEMS[rules.item_key].name}»: {available}. Нужно: {quantity}.")
+
+    # Сначала готовим всю добычу. При ошибке партия ларцов остаётся в сумке.
+    loot = Counter(rng.choice(rules.loot) for _ in range(quantity))
+    _remove_item(player, rules.item_key, quantity)
+    if rarity == "normal" and quantity == 1:
+        return "Печать на ларце снята. " + award(player, 0, rules.coins, next(iter(loot)))
+
+    coins = rules.coins * quantity
+    award(player, 0, coins)
+    for key, count in loot.items():
+        _add_item(player, key, count)
+    description = ", ".join(f"{ITEMS[key].name} ×{count}" for key, count in loot.items())
+    return f"Открыто ларцов: {quantity}. Редкость: {rules.label.lower()}.\nМонеты +{coins}. Добыча: {description}."
 
 
 def _equip(player: dict, key: str) -> str:
@@ -592,6 +635,7 @@ def act(
     choice: str | None = None,
     *,
     difficulty: str = "normal",
+    quantity: int = 1,
     now: float | None = None,
     rng=random,
 ) -> str:
@@ -619,7 +663,7 @@ def act(
     if action == "rest":
         return rest_action(player, now=now)
     if action == "chest":
-        return _open_chest(player, rng)
+        return _open_chest(player, "normal" if choice is None else choice, quantity, rng)
     if action == "companion_adopt":
         return _companion_adopt(player, choice)
     if action == "companion_send":

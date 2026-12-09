@@ -9,6 +9,7 @@ from app.modules.rpg_game import (
     PARTY_COOLDOWN_SECONDS,
     ROLE_APPROACH,
     RpgError,
+    _add_item,
     _remove_item,
     approach_bonus,
     award,
@@ -141,7 +142,9 @@ def _set_enemy(state: dict, stage: int) -> None:
 def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: float) -> str:
     state.update(phase=phase, deadline=None, votes={})
     lines = [reason]
-    loot = "beacon_shard" if state.get("route", "strait") == "reef" else "cache"
+    reef = state.get("route", "strait") == "reef"
+    loot = "beacon_shard" if reef else "cache"
+    epic_reward = phase == "complete" and reef and len(_alive(state)) == len(state["member_ids"])
     ready_at = datetime.fromtimestamp(now, timezone.utc) + timedelta(seconds=PARTY_COOLDOWN_SECONDS)
     for key, fighter in state["fighters"].items():
         player = players.get(int(key))
@@ -153,7 +156,11 @@ def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: fl
         player.pop("active_quest_id")
         player["party_ready_at"] = ready_at.isoformat()
         if phase == "complete" and not fighter["retreated"]:
-            lines.append(f"<@{key}> — {award(player, 45, 28, loot)}")
+            reward = award(player, 45, 28, loot)
+            if epic_reward:
+                _add_item(player, "epic_cache")
+                reward += f" За возвращение всем отрядом: {ITEMS['epic_cache'].name}."
+            lines.append(f"<@{key}> — {reward}")
 
     state["log"] = "\n".join(lines)
     return reason

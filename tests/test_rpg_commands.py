@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 from app.modules.cogs.help_commands import COMMANDS_INFO, Help
 from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.interaction_response import acknowledge_slash_command
-from app.modules.rpg_game import DIFFICULTIES, ROLES, new_player
+from app.modules.rpg_game import CHEST_BATCH_LIMIT, CHEST_TYPES, DIFFICULTIES, ROLES, new_player
 
 
 class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -66,6 +66,11 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
         difficulty_option = adventure.body.options[1]
         self.assertFalse(difficulty_option.required)
         self.assertEqual({choice.value: choice.name for choice in difficulty_option.choices}, DIFFICULTIES)
+        chest_rarity, chest_quantity = RpgCommands.rpg.children["chest"].body.options
+        self.assertFalse(chest_rarity.required)
+        self.assertEqual({choice.value: choice.name for choice in chest_rarity.choices}, CHEST_TYPES)
+        self.assertFalse(chest_quantity.required)
+        self.assertEqual((chest_quantity.min_value, chest_quantity.max_value), (1, CHEST_BATCH_LIMIT))
         for action, option in [
             ("equip", "item"),
             ("use", "item"),
@@ -77,6 +82,23 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
                 command = RpgCommands.rpg.children[action]
                 self.assertEqual(command.body.options[0].name, option)
                 self.assertIn(option, command.autocompleters)
+
+    async def test_chest_batch_uses_character_inventory_and_private_reply(self):
+        hero = new_player("Веста", "guardian")
+        hero["inventory"]["rare_cache"] = 3
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None))
+        cog = RpgCommands(bot)
+        cog.storage = SimpleNamespace(mutate=AsyncMock(side_effect=lambda guild, user, action: action(hero)))
+        interaction = SimpleNamespace(
+            id=1, guild_id=101, author=SimpleNamespace(id=202), bot=bot, send=AsyncMock(),
+        )
+
+        await RpgCommands.rpg_chest.callback(cog, interaction, "rare", 2)
+
+        cog.storage.mutate.assert_awaited_once()
+        self.assertEqual(cog.storage.mutate.await_args.args[:2], (101, 202))
+        self.assertEqual(hero["inventory"]["rare_cache"], 1)
+        self.assertTrue(interaction.send.await_args.kwargs["ephemeral"])
 
     async def test_recipes_and_craft_suggestions_reflect_players_research(self):
         hero = new_player("Веста", "guardian")

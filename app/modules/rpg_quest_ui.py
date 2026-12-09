@@ -45,6 +45,12 @@ def build_panel(state: dict) -> dict:
     phase = state["phase"]
     title = {"lobby": "Сбор отряда", "combat": "Групповой квест"}.get(phase, "Итоги квеста")
     embed = disnake.Embed(title=title, description=describe(state), color=0x508EAD)
+    if state.get("route") == "reef" and phase in _ACTIVE_PHASES:
+        embed.add_field(
+            name="Дополнительная награда",
+            value="Победите Хрустальную скатницу и завершите квест всем отрядом в строю. Каждый получит эпический ларец.",
+            inline=False,
+        )
     if phase == "combat":
         embed.add_field(
             name="Действия отряда",

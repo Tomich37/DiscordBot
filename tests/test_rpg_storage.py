@@ -99,6 +99,21 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("glowleaf", inventory)
         self.assertEqual(inventory["salve"], 2)
 
+    async def test_batch_open_rejects_insufficient_chests_before_consuming_any(self):
+        hero = new_player("Мира", "scout")
+        hero["inventory"]["cache"] = 2
+        await self.storage.create(1, 2, hero)
+
+        with self.assertRaises(RpgError):
+            await self.storage.mutate(1, 2, lambda player: act(player, "chest", "normal", quantity=3))
+        self.assertEqual(await self.storage.get(1, 2), hero)
+
+        await self.storage.mutate(1, 2, lambda player: act(player, "chest", "normal", quantity=2))
+        after = await self.storage.get(1, 2)
+        self.assertEqual(after["coins"], hero["coins"] + 14)
+        self.assertNotIn("cache", after["inventory"])
+        self.assertEqual(sum(after["inventory"].values()), 3)
+
     async def test_party_reward_requires_all_players_and_rolls_back_on_error(self):
         await self.storage.create(1, 2, {"coins": 1})
         await self.storage.create(1, 3, {"coins": 2})

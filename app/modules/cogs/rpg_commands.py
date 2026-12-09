@@ -309,9 +309,20 @@ class RpgCommands(commands.Cog):
     ):
         await self._action(inter, "sell", choice)
 
-    @rpg.sub_command(name="chest", description="Открыть найденный сундук")
-    async def rpg_chest(self, inter: disnake.GuildCommandInteraction):
-        await self._action(inter, "chest")
+    @rpg.sub_command(name="chest", description="Открыть один или несколько сундуков выбранной редкости")
+    async def rpg_chest(
+        self,
+        inter: disnake.GuildCommandInteraction,
+        rarity: str = commands.Param(
+            default="normal",
+            description="Редкость сундуков",
+            choices=_discord_choices(rpg_game.CHEST_TYPES),
+        ),
+        quantity: int = commands.Param(
+            default=1, ge=1, le=rpg_game.CHEST_BATCH_LIMIT, description="Сколько сундуков открыть сразу",
+        ),
+    ):
+        await self._action(inter, "chest", rarity, quantity=quantity)
 
     @rpg.sub_command(name="train", description="Улучшить характеристику за очко развития")
     async def rpg_train(
