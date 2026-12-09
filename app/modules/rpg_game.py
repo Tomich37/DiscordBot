@@ -5,6 +5,7 @@ import random
 import time
 import unicodedata
 from dataclasses import dataclass
+from uuid import uuid4
 
 
 class RpgError(ValueError):
@@ -99,6 +100,9 @@ ENCOUNTERS = (
     ("Шторм грозит унести переправу.", {"force": 8, "wit": 12, "ward": 10}),
 )
 REST_INTERVAL = 300
+REST_SECONDS_PER_HEALTH = 4
+MIN_REST_SECONDS = 30
+MAX_REST_SECONDS = 120
 ABILITY_INTERVAL = 180
 CLASS_CHANGE_INTERVAL = 3600
 COMPANION_TRIP = 600
@@ -204,6 +208,7 @@ def _health_check(player: dict) -> None:
 
 
 def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, rng) -> str:
+    ensure_rest_finished(player, now)
     _health_check(player)
     _ready(player, "journey", now)
     story, targets = rng.choice(ENCOUNTERS)
@@ -321,6 +326,7 @@ def _companion_collect(player: dict, now: float) -> str:
 
 
 def _explore(player: dict, location: str, now: float, rng) -> str:
+    ensure_rest_finished(player, now)
     _health_check(player)
     _ready(player, "journey", now)
     player["cooldowns"]["journey"] = now + 35
@@ -331,19 +337,81 @@ def _explore(player: dict, location: str, now: float, rng) -> str:
     return f"Вы обследовали место «{LOCATIONS[location]}».\n{award(player, 8, 3, loot)}"
 
 
-def _rest(player: dict, now: float) -> str:
-    missing = player["max_hp"] - player["hp"]
-    if missing == 0:
-        raise RpgError("Здоровье уже полное.")
-    # Даже исчерпав обычный отдых, персонаж без здоровья сможет вернуться в игру.
-    if player["hp"] == 0:
-        recovery = max(1, player["max_hp"] // 3)
-    else:
-        _ready(player, "rest", now)
-        recovery = min(missing, (player["max_hp"] + 1) // 2)
+def _rest_recovery(rest: dict, now: float) -> int:
+    if now >= rest["ends_at"]:
+        return rest["recovery"]
+    elapsed = max(0, now - rest["started_at"])
+    duration = rest["ends_at"] - rest["started_at"]
+    return math.floor(rest["recovery"] * elapsed / duration)
+
+
+def _finish_rest(player: dict, now: float) -> str:
+    rest = player.pop("rest")
+    finished_at = min(now, rest["ends_at"])
+    recovery = min(player["max_hp"] - player["hp"], _rest_recovery(rest, finished_at))
     player["hp"] += recovery
-    player["cooldowns"]["rest"] = now + REST_INTERVAL
-    return f"Привал восстановил {recovery} здоровья. Сейчас {player['hp']}/{player['max_hp']}."
+    cooldowns = player["cooldowns"]
+    cooldowns["rest"] = max(cooldowns.get("rest", 0), finished_at + REST_INTERVAL)
+    outcome = "Привал завершён" if now >= rest["ends_at"] else "Привал прерван"
+    return f"{outcome}. Восстановлено здоровья: {recovery}. Сейчас {player['hp']}/{player['max_hp']}."
+
+
+def settle_rest(player: dict, now: float) -> bool:
+    """Завершает привал по сроку и начисляет восстановление один раз."""
+    rest = player.get("rest")
+    if rest is None or now < rest["ends_at"]:
+        return False
+    _finish_rest(player, now)
+    return True
+
+
+def ensure_rest_finished(player: dict, now: float) -> None:
+    """Разрешает поход при истёкшем привале и блокирует его во время отдыха."""
+    settle_rest(player, now)
+    if player.get("rest") is not None:
+        raise RpgError("Вы ещё отдыхаете. Дождитесь окончания или прервите привал через `/rpg rest`.")
+
+
+def _rest_progress(player: dict, rest: dict, now: float) -> str:
+    accrued = min(player["max_hp"] - player["hp"], _rest_recovery(rest, now))
+    return (
+        f"Привал до <t:{math.ceil(rest['ends_at'])}:R>. "
+        f"При прерывании сейчас восстановится {accrued} здоровья, "
+        f"к концу привала — до {rest['recovery']}."
+    )
+
+
+def rest_action(
+    player: dict, action: str = "open", *, now: float | None = None, expected_id: str | None = None,
+) -> str:
+    """Открывает, обновляет или прерывает сохранённый привал."""
+    now = time.time() if now is None else now
+    if action not in {"open", "refresh", "interrupt"}:
+        raise RpgError("Такое действие привала недоступно.")
+    rest = player.get("rest")
+    if action != "open" and (
+        (expected_id is not None and (rest is None or rest["id"] != expected_id))
+        or (action == "interrupt" and expected_id is None)
+    ):
+        raise RpgError("Эта панель привала устарела. Откройте актуальную через `/rpg rest`.")
+    if rest is not None:
+        if action == "interrupt" or now >= rest["ends_at"]:
+            return _finish_rest(player, now)
+        return _rest_progress(player, rest, now)
+    if action == "refresh":
+        return f"Привал не начат. Здоровье: {player['hp']}/{player['max_hp']}."
+    if player.get("active_quest_id"):
+        raise RpgError("Начать привал можно после завершения квеста с боссом.")
+    missing = player["max_hp"] - player["hp"]
+    if missing <= 0:
+        return "Здоровье уже полное."
+    # Поверженный персонаж может начать восстановление даже во время обычной паузы.
+    if player["hp"] > 0:
+        _ready(player, "rest", now)
+    duration = min(MAX_REST_SECONDS, max(MIN_REST_SECONDS, missing * REST_SECONDS_PER_HEALTH))
+    rest = {"id": uuid4().hex[:16], "started_at": now, "ends_at": now + duration, "recovery": missing}
+    player["rest"] = rest
+    return f"Привал начат. {_rest_progress(player, rest, now)}"
 
 
 def _open_chest(player: dict, rng) -> str:
@@ -541,13 +609,15 @@ def act(
             raise RpgError("Выберите один из доступных уровней сложности.")
         return _adventure(player, choice, rules, now, rng)
     if action == "class":
+        ensure_rest_finished(player, now)
         return _change_class(player, choice, now)
     if action == "explore":
         return _explore(player, choice, now, rng)
     if action == "ability":
+        settle_rest(player, now)
         return _ability(player, now)
     if action == "rest":
-        return _rest(player, now)
+        return rest_action(player, now=now)
     if action == "chest":
         return _open_chest(player, rng)
     if action == "companion_adopt":
@@ -559,20 +629,31 @@ def act(
     if action == "companion_status":
         return companion_status(player, now=now)
     if action in ITEM_ACTIONS:
+        if action == "use":
+            ensure_rest_finished(player, now)
         return ITEM_ACTIONS[action](player, choice)
     raise RpgError("Такое игровое действие недоступно.")
 
 
-def profile(player: dict) -> str:
+def profile(player: dict, *, now: float | None = None) -> str:
+    now = time.time() if now is None else now
+    rest = player.get("rest")
+    rest_finished = rest is not None and now >= rest["ends_at"]
+    hp = min(player["max_hp"], player["hp"] + rest["recovery"]) if rest_finished else player["hp"]
     stats = " · ".join(f"{label} +{approach_bonus(player, key)}" for key, label in APPROACHES.items())
-    return (
+    result = (
         f"**{player['name']}** — {ROLES[player['role']]}\n"
         f"Уровень {player['level']} · Опыт {player['xp']}/{_xp_required(player['level'])}\n"
-        f"Здоровье {player['hp']}/{player['max_hp']} · Монеты {player['coins']}\n"
+        f"Здоровье {hp}/{player['max_hp']} · Монеты {player['coins']}\n"
         f"{stats}\n"
         f"Умение класса — {ABILITIES[player['role']][0]}.\n"
         f"Свободные очки навыков: {player['skill_points']}."
     )
+    if rest is None:
+        return result
+    if rest_finished:
+        return f"{result}\nПривал завершён."
+    return f"{result}\n{_rest_progress(player, rest, now)}"
 
 
 def inventory(player: dict) -> str:

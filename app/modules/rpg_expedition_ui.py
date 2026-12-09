@@ -65,10 +65,10 @@ class ExpeditionController:
             lock = self._locks[key] = asyncio.Lock()
         return lock
 
-    async def open(self, inter):
+    async def open(self, inter, route: str | None = None):
         key = (inter.guild_id, inter.author.id)
         async with self._lock_for(key):
-            payload = await self._payload(key, "open")
+            payload = await self._payload(key, "open", route=route)
             await send_interaction_response(inter, **payload, ephemeral=True)
 
     async def on_button(self, inter):
@@ -94,12 +94,12 @@ class ExpeditionController:
                 self.bot.logger.exception("Ошибка обновления панели RPG-экспедиции")
                 await inter.followup.send("Откройте актуальную карту через `/rpg expedition`.", ephemeral=True)
 
-    async def _payload(self, key: tuple[int, int], action: str, *, expected_token=None) -> dict:
+    async def _payload(self, key: tuple[int, int], action: str, *, expected_token=None, route=None) -> dict:
         panel = None
 
         def mutate(player):
             nonlocal panel
-            status = expedition_action(player, action, expected_token=expected_token)
+            status = expedition_action(player, action, expected_token=expected_token, route=route)
             panel = expedition_panel(player)
             return status
 

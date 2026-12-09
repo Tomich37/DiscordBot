@@ -12,6 +12,7 @@ from app.modules.rpg_game import (
     _remove_item,
     approach_bonus,
     award,
+    ensure_rest_finished,
 )
 
 
@@ -277,10 +278,16 @@ def _lobby_action(state: dict, players: dict[int, dict], actor_id: int, action: 
         raise RpgError("Для квеста нужны хотя бы два игрока.")
     for user_id in members:
         player = players.get(user_id)
-        if player is None or player["hp"] <= 0:
+        if player is None:
             raise RpgError(f"<@{user_id}> нужен персонаж с запасом здоровья.")
         if player.get("active_quest_id"):
             raise RpgError(f"<@{user_id}> уже участвует в другом квесте.")
+        try:
+            ensure_rest_finished(player, now)
+        except RpgError as error:
+            raise RpgError(f"<@{user_id}> · {error}") from error
+        if player["hp"] <= 0:
+            raise RpgError(f"<@{user_id}> нужен персонаж с запасом здоровья.")
         ready_at = player.get("party_ready_at")
         if ready_at:
             ready_time = datetime.fromisoformat(ready_at).timestamp()

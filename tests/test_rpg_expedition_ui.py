@@ -41,13 +41,23 @@ class ExpeditionUiTests(unittest.IsolatedAsyncioTestCase):
             send=AsyncMock(),
         )
 
-    async def open_map(self):
+    async def open_map(self, route=None):
         inter = self.interaction()
-        await self.controller.open(inter)
+        await self.controller.open(inter, route)
         payload = inter.send.await_args.kwargs
         self.assertTrue(payload["ephemeral"])
         self.assertIsInstance(payload["embed"], disnake.Embed)
         return payload
+
+    async def test_route_is_chosen_only_when_starting_new_expedition(self):
+        first = await self.open_map("shoal")
+        self.assertIn("Мель Зеркальных раковин", first["embed"].title)
+        resumed = await self.open_map("lowland")
+        self.assertEqual(resumed["embed"].title, first["embed"].title)
+        self.assertEqual(
+            resumed["components"][0].children[0].custom_id,
+            first["components"][0].children[0].custom_id,
+        )
 
     async def test_old_buttons_do_not_move_twice_and_resume_in_new_controller(self):
         initial = await self.open_map()

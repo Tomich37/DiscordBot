@@ -6,7 +6,7 @@ from random import choice
 import disnake
 
 from app.modules.interaction_response import send_interaction_response
-from app.modules.rpg_game import PARTY_COOLDOWN_SECONDS, RpgError, award, hurt
+from app.modules.rpg_game import PARTY_COOLDOWN_SECONDS, RpgError, award, ensure_rest_finished, hurt
 
 
 PARTY_LIMIT = 5
@@ -36,6 +36,10 @@ def resolve_party(players, routes, situation, now):
         if ready_time > now:
             timestamp = int(ready_time.timestamp())
             raise RpgError(f"<@{user_id}> сможет выйти в вылазку <t:{timestamp}:R>.")
+        try:
+            ensure_rest_finished(player, now.timestamp())
+        except RpgError as error:
+            raise RpgError(f"<@{user_id}> · {error}") from error
         if player["hp"] <= 0:
             raise RpgError(f"<@{user_id}> нужно восстановить здоровье командой `/rpg rest`.")
 

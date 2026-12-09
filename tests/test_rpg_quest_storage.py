@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.modules.alchemy_connect import RpgPlayer, RpgQuest
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
-from app.modules.rpg_game import RpgError, act as player_action, new_player
+from app.modules.rpg_game import RpgError, act as player_action, new_player, rest_action
 from app.modules.rpg_quest_game import MAX_ROUNDS, apply_action, new_quest
 from app.modules.rpg_quest_storage import RpgQuestStorage
 from app.modules.rpg_storage import RpgStorage
@@ -231,3 +231,32 @@ class RpgQuestStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["round"], 2)
         self.assertEqual(state["fighters"]["2"]["hp"], hero["max_hp"])
         self.assertNotIn("ward_tonic", (await self.players.get(1, 2))["inventory"])
+
+    async def test_boss_quest_waits_for_rest_and_uses_recovered_health(self):
+        hero = new_player("Мира", "guardian")
+        hero["hp"] = 0
+        await self.players.create(1, 2, hero)
+        await self.players.create(1, 3, new_player("Олег", "scout"))
+        await self.players.mutate(1, 2, lambda player: rest_action(player, "open", now=1000))
+        ends_at = (await self.players.get(1, 2))["rest"]["ends_at"]
+
+        # Отряд может собраться заранее, но бой начнётся только после привала.
+        quest = new_quest(2, ends_at - 10)
+        await self.storage.create(1, 10, quest)
+
+        async def action(actor, verb, now):
+            return await self.storage.mutate(
+                1, 10, quest["quest_id"],
+                lambda state, players: apply_action(state, players, actor, verb, now, expected_round=0),
+                extra_user_ids=(actor,) if verb == "join" else (),
+            )
+
+        await action(3, "join", ends_at - 5)
+        with self.assertRaises(RpgError):
+            await action(2, "start", ends_at - 1)
+        self.assertEqual((await self.storage.get(1, 10))["phase"], "lobby")
+        self.assertEqual((await self.players.get(1, 2))["hp"], 0)
+
+        started, _ = await action(2, "start", ends_at)
+        self.assertEqual(started["fighters"]["2"]["hp"], hero["max_hp"])
+        self.assertNotIn("rest", await self.players.get(1, 2))

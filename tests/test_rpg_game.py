@@ -1,3 +1,4 @@
+import json
 import unittest
 from copy import deepcopy
 
@@ -8,9 +9,13 @@ from app.modules.rpg_game import (
     approach_bonus,
     award,
     companion_status,
+    ensure_rest_finished,
     hurt,
     new_player,
+    profile,
     recipes,
+    rest_action,
+    settle_rest,
 )
 
 
@@ -173,9 +178,63 @@ class RpgGameTests(unittest.TestCase):
             act(self.player, "adventure", "force", now=1000)
         self.player["cooldowns"]["rest"] = 1100
         act(self.player, "rest", now=1000)
-        self.assertEqual(self.player["hp"], 10)
-        with self.assertRaises(RpgError):
-            act(self.player, "rest", now=1001)
+        self.assertEqual(self.player["hp"], 0)
+        self.assertEqual(self.player["rest"]["ends_at"], 1120)
+        self.assertFalse(settle_rest(self.player, 1119.9))
+        self.assertTrue(settle_rest(self.player, 1120))
+        self.assertEqual(self.player["hp"], 32)
+        self.assertEqual(self.player["cooldowns"]["rest"], 1420)
+
+    def test_rest_resume_and_interrupt_credit_elapsed_recovery_once(self):
+        hurt(self.player, 10)
+        rest_action(self.player, now=1000)
+        self.player = json.loads(json.dumps(self.player))
+        rest_id = self.player["rest"]["id"]
+        self.assertIn("восстановится 5", rest_action(self.player, now=1020))
+        self.assertEqual(self.player["rest"]["id"], rest_id)
+        self.assertIn("восстановится 5", profile(self.player, now=1020))
+        self.assertEqual(self.player["hp"], 22)
+        self.assertIn("Привал прерван", rest_action(self.player, "interrupt", now=1020, expected_id=rest_id))
+        self.assertEqual(self.player["hp"], 27)
+        self.assertNotIn("rest", self.player)
+        for stale_action in ("interrupt", "refresh"):
+            with self.assertRaisesRegex(RpgError, "устарела"):
+                rest_action(self.player, stale_action, now=1040, expected_id=rest_id)
+        self.assertEqual(self.player["hp"], 27)
+        self.assertEqual(self.player["cooldowns"]["rest"], 1320)
+
+    def test_rest_refresh_settles_at_deadline_and_does_not_extend_offline_cooldown(self):
+        hurt(self.player, 4)
+        rest_action(self.player, now=1000)
+        rest_id = self.player["rest"]["id"]
+        self.assertIn("до <t:1030:R>", rest_action(self.player, "refresh", now=1029, expected_id=rest_id))
+        self.assertEqual(self.player["hp"], 28)
+        self.assertIn("Привал завершён", rest_action(self.player, "refresh", now=1400, expected_id=rest_id))
+        self.assertEqual(self.player["hp"], 32)
+        self.assertEqual(self.player["cooldowns"]["rest"], 1330)
+        self.assertFalse(settle_rest(self.player, 1400))
+
+    def test_rest_guards_travel_and_active_boss(self):
+        hurt(self.player, 8)
+        self.player["active_quest_id"] = "boss-quest"
+        with self.assertRaisesRegex(RpgError, "квеста с боссом"):
+            rest_action(self.player, now=1000)
+        self.player.pop("active_quest_id")
+        rest_action(self.player, now=1000)
+        for action, choice in (("adventure", "force"), ("explore", "shore"), ("use", "salve")):
+            with self.assertRaisesRegex(RpgError, "ещё отдыхаете"):
+                act(self.player, action, choice, now=1031)
+        ensure_rest_finished(self.player, 1032)
+        self.assertEqual(self.player["hp"], 32)
+        self.assertNotIn("rest", self.player)
+
+    def test_rest_honors_legacy_cooldown_for_healthy_enough_hero(self):
+        hurt(self.player, 1)
+        self.player["cooldowns"]["rest"] = 1100
+        with self.assertRaisesRegex(RpgError, "100 сек"):
+            rest_action(self.player, now=1000)
+        self.assertNotIn("rest", self.player)
+        self.assertIn("Привал начат", rest_action(self.player, now=1100))
 
     def test_travel_cooldown_applies_to_adventure_and_exploration(self):
         act(self.player, "adventure", "force", now=1000, rng=FirstChoice(16))
