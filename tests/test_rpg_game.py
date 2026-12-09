@@ -10,12 +10,15 @@ from app.modules.rpg_game import (
     approach_bonus,
     award,
     companion_status,
+    credit_loot,
     ensure_rest_finished,
     hurt,
     new_player,
     profile,
     recipes,
     rest_action,
+    sell_price,
+    set_loot_filter,
     settle_rest,
 )
 
@@ -264,6 +267,54 @@ class RpgGameTests(unittest.TestCase):
         act(self.player, "chest", "epic", rng=FirstChoice(16))
         self.assertNotIn("epic_cache", self.player["inventory"])
         self.assertEqual(self.player["inventory"]["tideblade"], 1)
+
+    def test_loot_filter_only_sells_future_drops_at_manual_price(self):
+        bag = self.player["inventory"]
+        bag["copper"] = 2
+        coins = self.player["coins"]
+        set_loot_filter(self.player, ["copper", "salve", "copper"])
+        self.assertEqual(len(self.player["loot_filter"]), 2)
+
+        result = award(self.player, 0, 3, "copper")
+        self.assertIn("Автопродажа: Медный осколок", result)
+        self.assertEqual(bag["copper"], 2)
+        self.assertEqual(self.player["coins"], coins + 3 + sell_price("copper"))
+
+        act(self.player, "buy", "salve")
+        bag["glowleaf"] = 2
+        act(self.player, "craft", "salve")
+        self.assertEqual(bag["salve"], 3)
+
+        set_loot_filter(self.player, [])
+        self.assertNotIn("loot_filter", self.player)
+        credit_loot(self.player, "copper", 2)
+        self.assertEqual(bag["copper"], 4)
+
+    def test_invalid_filter_leaves_previous_selection_intact(self):
+        set_loot_filter(self.player, ["copper"])
+        original = deepcopy(self.player)
+        with self.assertRaises(RpgError):
+            set_loot_filter(self.player, ["salve", "unknown"])
+        self.assertEqual(self.player, original)
+
+    def test_batch_separates_autosale_and_kept_items(self):
+        class MixedRewards:
+            rewards = iter(("elixir", "copper", "copper"))
+
+            def choice(self, options):
+                result = next(self.rewards)
+                assert result in options
+                return result
+
+        self.player["inventory"]["cache"] = 3
+        set_loot_filter(self.player, ["copper"])
+        coins = self.player["coins"]
+        result = act(self.player, "chest", "normal", quantity=3, rng=MixedRewards())
+        self.assertIn("Монеты из ларцов: +21", result)
+        self.assertIn("В сумку добавлено: Настой зарницы ×1", result)
+        self.assertIn("Автопродажа: Медный осколок ×2", result)
+        self.assertEqual(self.player["coins"], coins + 21 + 2 * sell_price("copper"))
+        self.assertEqual(self.player["inventory"], {"salve": 1, "elixir": 1})
 
     def test_chest_batch_rejects_bad_rarity_count_and_shortage_before_drawing(self):
         self.player["inventory"]["rare_cache"] = 1

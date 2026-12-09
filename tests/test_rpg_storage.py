@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.modules.alchemy_connect import RpgPlayer
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
-from app.modules.rpg_game import RpgError, act, new_player
+from app.modules.rpg_game import RpgError, act, new_player, set_loot_filter
 from app.modules.rpg_storage import RpgStorage
 
 
@@ -113,6 +113,24 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["coins"], hero["coins"] + 14)
         self.assertNotIn("cache", after["inventory"])
         self.assertEqual(sum(after["inventory"].values()), 3)
+
+    async def test_filter_sells_new_expedition_loot_but_keeps_existing_stack(self):
+        hero = new_player("Мира", "scout")
+        hero["inventory"]["glowleaf"] = 2
+        await self.storage.create(1, 2, hero)
+        await self.storage.mutate(1, 2, lambda player: set_loot_filter(player, ["glowleaf"]))
+
+        for action in ("open", "up", "gather", "return"):
+            result = await self.storage.mutate(
+                1, 2, lambda player: expedition_action(
+                    player, action, expected_token=expedition_panel(player)["token"], now=1000
+                )
+            )
+        self.assertIn("автопрод", result.casefold())
+        after = await self.storage.get(1, 2)
+        self.assertEqual(after["coins"], hero["coins"] + 2)
+        self.assertEqual(after["xp"], hero["xp"] + 2)
+        self.assertEqual(after["inventory"]["glowleaf"], 2)
 
     async def test_party_reward_requires_all_players_and_rolls_back_on_error(self):
         await self.storage.create(1, 2, {"coins": 1})

@@ -11,6 +11,7 @@ from app.modules.interaction_response import (
 from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
 from app.modules.rpg_expedition_ui import ExpeditionController
 from app.modules.rpg_help import TUTORIAL_PAGES
+from app.modules.rpg_loot_filter_ui import LootFilterLauncher
 from app.modules.rpg_party import launch_party
 from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_quest_ui import QuestController
@@ -179,7 +180,11 @@ class RpgCommands(commands.Cog):
     @rpg.sub_command(name="inventory", description="Показать сумку и экипировку")
     async def rpg_inventory(self, inter: disnake.GuildCommandInteraction):
         player = await self._get_player(inter)
-        await self._reply(inter, _NO_CHARACTER if player is None else rpg_game.inventory(player))
+        if player is None:
+            await self._reply(inter, _NO_CHARACTER)
+            return
+        view = LootFilterLauncher(self.storage, inter.guild_id, inter.author.id)
+        await send_interaction_response(inter, rpg_game.inventory(player), view=view, ephemeral=True)
 
     @rpg.sub_command(name="class", description="Сменить класс персонажа")
     async def rpg_class(

@@ -4,7 +4,7 @@ import math
 import time
 from uuid import uuid4
 
-from app.modules.rpg_game import ITEMS, RpgError, award, ensure_rest_finished
+from app.modules.rpg_game import ITEMS, RpgError, award, credit_loot, ensure_rest_finished
 
 
 DEFAULT_ROUTE = "lowland"
@@ -148,11 +148,9 @@ def expedition_action(
         del player["expedition"]
         if not cargo:
             return "Экспедиция завершена. Вы вернулись без добычи."
-        bag = player["inventory"]
-        for key, count in cargo.items():
-            bag[key] = bag.get(key, 0) + count
+        outcome = "\n".join(credit_loot(player, key, count) for key, count in sorted(cargo.items()))
         reward = award(player, sum(cargo.values()) * 2, 0)
-        return f"Экспедиция завершена. В сумку добавлено: {_cargo_text(cargo)}.\n{reward}"
+        return f"Экспедиция завершена.\n{outcome}\n{reward}"
 
     if action in DIRECTIONS:
         ensure_rest_finished(player, now)
@@ -174,7 +172,7 @@ def expedition_action(
         cargo = expedition["cargo"]
         cargo[resource] = cargo.get(resource, 0) + 1
         expedition["gathered"].append(position)
-        result = f"Найдено: {ITEMS[resource].name}. Предмет попадёт в сумку после возвращения."
+        result = f"Найдено: {ITEMS[resource].name}. Добыча будет выдана при возвращении."
     else:
         raise RpgError("Это действие на карте недоступно.")
 

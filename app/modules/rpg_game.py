@@ -176,14 +176,48 @@ def _remove_item(player: dict, key: str, quantity: int = 1) -> None:
         del bag[key]
 
 
+def sell_price(key: str) -> int:
+    return max(1, ITEMS[key].value // 2)
+
+
+def set_loot_filter(player: dict, keys: list[str]) -> str:
+    if len(keys) > len(ITEMS) or any(not isinstance(key, str) or key not in ITEMS for key in keys):
+        raise RpgError("Выберите предметы из списка фильтра добычи.")
+    selection = sorted(set(keys), key=lambda key: ITEMS[key].name)
+    if not selection:
+        player.pop("loot_filter", None)
+        return "Автопродажа добычи отключена."
+    player["loot_filter"] = selection
+    names = ", ".join(ITEMS[key].name for key in selection)
+    return f"Автопродажа новой добычи: {names}."
+
+
+def _credit_loot(player: dict, key: str, quantity: int) -> int:
+    """Кладёт добычу в сумку или продаёт её по обычной цене продажи."""
+    if key in player.get("loot_filter", ()):
+        proceeds = sell_price(key) * quantity
+        player["coins"] += proceeds
+        return proceeds
+    _add_item(player, key, quantity)
+    return 0
+
+
+def credit_loot(player: dict, key: str, quantity: int = 1) -> str:
+    proceeds = _credit_loot(player, key, quantity)
+    name = ITEMS[key].name
+    count = f" ×{quantity}" if quantity != 1 else ""
+    if proceeds:
+        return f"Автопродажа: {name}{count}. Монеты +{proceeds}."
+    return f"В сумку добавлено: {name}{count}."
+
+
 def award(player: dict, xp: int, coins: int, loot: str | None = None) -> str:
     """Начисляет награду и применяет все полученные уровни."""
     player["xp"] += xp
     player["coins"] += coins
     result = f"Опыт +{xp}, монеты +{coins}."
     if loot is not None:
-        _add_item(player, loot)
-        result += f" В сумку добавлено: {ITEMS[loot].name}."
+        result += " " + credit_loot(player, loot)
 
     old_level = player["level"]
     while player["xp"] >= _xp_required(player["level"]):
@@ -346,8 +380,7 @@ def _companion_collect(player: dict, now: float) -> str:
         raise RpgError(companion_status(player, now=now))
     companion["returns_at"] = None
     _, loot = COMPANIONS[companion["kind"]]
-    _add_item(player, loot, 2)
-    return f"Спутник принёс припасы: {ITEMS[loot].name} ×2."
+    return f"Спутник принёс припасы. {credit_loot(player, loot, 2)}"
 
 
 def _explore(player: dict, location: str, now: float, rng) -> str:
@@ -457,10 +490,23 @@ def _open_chest(player: dict, rarity: str, quantity: int, rng) -> str:
 
     coins = rules.coins * quantity
     award(player, 0, coins)
+    kept = []
+    sold = []
+    proceeds = 0
     for key, count in loot.items():
-        _add_item(player, key, count)
-    description = ", ".join(f"{ITEMS[key].name} ×{count}" for key, count in loot.items())
-    return f"Открыто ларцов: {quantity}. Редкость: {rules.label.lower()}.\nМонеты +{coins}. Добыча: {description}."
+        description = f"{ITEMS[key].name} ×{count}"
+        payout = _credit_loot(player, key, count)
+        if payout:
+            sold.append(description)
+            proceeds += payout
+        else:
+            kept.append(description)
+    lines = [f"Открыто ларцов: {quantity}. Редкость: {rules.label.lower()}.", f"Монеты из ларцов: +{coins}."]
+    if kept:
+        lines.append(f"В сумку добавлено: {', '.join(kept)}.")
+    if sold:
+        lines.append(f"Автопродажа: {', '.join(sold)}. Монеты +{proceeds}.")
+    return "\n".join(lines)
 
 
 def _equip(player: dict, key: str) -> str:
@@ -532,7 +578,7 @@ def _buy(player: dict, key: str) -> str:
 def _sell(player: dict, key: str) -> str:
     item = ITEMS[key]
     _remove_item(player, key)
-    proceeds = max(1, item.value // 2)
+    proceeds = sell_price(key)
     player["coins"] += proceeds
     return f"Предмет «{item.name}» продан. Монеты +{proceeds}."
 
@@ -572,7 +618,7 @@ def choices(action: str) -> dict[str, str]:
     if action == "buy":
         return {key: f"{ITEMS[key].name} ({ITEMS[key].value} монет)" for key in SHOP}
     if action == "sell":
-        return {key: f"{item.name} (+{max(1, item.value // 2)} монет)" for key, item in ITEMS.items()}
+        return {key: f"{item.name} (+{sell_price(key)} монет)" for key, item in ITEMS.items()}
     if action == "equip":
         return {key: item.name for key, item in ITEMS.items() if item.slot}
     if action == "use":

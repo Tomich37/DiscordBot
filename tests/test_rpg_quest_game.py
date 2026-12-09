@@ -245,6 +245,20 @@ class RpgQuestGameTests(unittest.TestCase):
         self.assertEqual(self.players[2]["inventory"]["beacon_shard"], 1)
         self.assertNotIn("epic_cache", self.players[2]["inventory"])
 
+    def test_reef_epic_reward_respects_each_personal_loot_filter(self):
+        self.quest = new_quest(1, 1000, route="reef")
+        self.players[1]["loot_filter"] = ["epic_cache"]
+        self.start()
+        self.quest.update(stage=1, enemy_hp=1)
+        self.act(1, "attack")
+        self.act(2, "attack")
+
+        self.assertEqual(self.quest["phase"], "complete")
+        self.assertNotIn("epic_cache", self.players[1]["inventory"])
+        self.assertEqual(self.players[1]["coins"], 14 + 28 + 14)
+        self.assertEqual(self.players[2]["inventory"]["epic_cache"], 1)
+        self.assertIn("автопрод", self.quest["log"].casefold())
+
     def test_retreat_releases_reservation_and_sets_shared_cooldown(self):
         self.start()
         for key in self.quest["member_ids"]:

@@ -9,10 +9,10 @@ from app.modules.rpg_game import (
     PARTY_COOLDOWN_SECONDS,
     ROLE_APPROACH,
     RpgError,
-    _add_item,
     _remove_item,
     approach_bonus,
     award,
+    credit_loot,
     ensure_rest_finished,
 )
 
@@ -158,8 +158,7 @@ def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: fl
         if phase == "complete" and not fighter["retreated"]:
             reward = award(player, 45, 28, loot)
             if epic_reward:
-                _add_item(player, "epic_cache")
-                reward += f" За возвращение всем отрядом: {ITEMS['epic_cache'].name}."
+                reward += f" За возвращение всем отрядом — {credit_loot(player, 'epic_cache')}"
             lines.append(f"<@{key}> — {reward}")
 
     state["log"] = "\n".join(lines)
