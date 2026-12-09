@@ -109,7 +109,9 @@ async def acknowledge_slash_command(bot, inter, command_name: str) -> None:
     ):
         return
 
-    ephemeral = command_name in EPHEMERAL_SLASH_COMMANDS
+    amount_option = {"rpg adventure": "stake", "rpg trade": "coins"}.get(command_name)
+    options = getattr(inter, "filled_options", None) if amount_option else None
+    ephemeral = command_name in EPHEMERAL_SLASH_COMMANDS or bool(options and amount_option in options)
     logger = getattr(bot, "logger", _LOGGER)
     if not await defer_interaction(inter, logger, f"/{command_name}", ephemeral=ephemeral):
         raise InitialResponseUnavailable("Discord не принял подтверждение команды.")

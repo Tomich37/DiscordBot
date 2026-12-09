@@ -141,6 +141,15 @@ class InteractionResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(interaction.response.done)
         self.assertTrue(interaction.response.ephemeral)
 
+    async def test_coin_transfer_and_duel_are_private_from_first_acknowledgement(self) -> None:
+        for index, (command, key) in enumerate((("rpg trade", "coins"), ("rpg adventure", "stake")), start=20):
+            with self.subTest(command=command):
+                interaction = FakeInteraction(index)
+                interaction.filled_options = {key: 10}
+                await acknowledge_slash_command(self.bot, interaction, command)
+                self.assertTrue(interaction.response.ephemeral)
+                self.assertTrue(self.bot._deferred_interactions[index])
+
     async def test_modal_command_is_not_acknowledged_before_modal(self) -> None:
         interaction = FakeInteraction(5)
 

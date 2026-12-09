@@ -104,7 +104,7 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_trade_options_support_barter_or_total_sale_price(self):
         trade_command = RpgCommands.rpg.children["trade"]
         options = {option.name: option for option in trade_command.body.options}
-        self.assertEqual([option.name for option in options.values() if option.required], ["member", "offer"])
+        self.assertEqual([option.name for option in options.values() if option.required], ["member"])
         self.assertIn("request", trade_command.autocompleters)
         self.assertEqual((options["price"].min_value, options["price"].max_value), (1, MAX_TRADE_PRICE))
 
@@ -112,11 +112,37 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(guild_id=101)
         buyer = SimpleNamespace(id=202)
         with patch("app.modules.cogs.rpg_commands.launch_trade", new_callable=AsyncMock) as launch:
-            await trade_command.callback(cog, interaction, buyer, "copper", None, 2, 1, 25)
+            await trade_command.callback(cog, interaction, buyer, "copper", None, 2, 1, 25, None)
             launch.assert_awaited_once_with(interaction, cog.storage, buyer, "copper", None, 2, 1, price=25)
             launch.reset_mock()
-            await trade_command.callback(cog, interaction, buyer, "copper", "salve", 2, 3, None)
+            await trade_command.callback(cog, interaction, buyer, "copper", "salve", 2, 3, None, None)
             launch.assert_awaited_once_with(interaction, cog.storage, buyer, "copper", "salve", 2, 3, price=None)
+
+    async def test_trade_passes_only_pure_coin_transfer_to_confirmation(self):
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None))
+        cog = RpgCommands(bot)
+        interaction = SimpleNamespace(id=1, guild_id=101, bot=bot, send=AsyncMock())
+        recipient = SimpleNamespace(id=202)
+        with patch("app.modules.cogs.rpg_commands.launch_coin_transfer", new_callable=AsyncMock) as transfer:
+            await RpgCommands.rpg_trade.callback(cog, interaction, recipient, None, None, 1, 1, None, 5)
+            transfer.assert_awaited_once_with(interaction, cog.storage, recipient, 5)
+            await RpgCommands.rpg_trade.callback(cog, interaction, recipient, "copper", None, 1, 1, None, 5)
+        transfer.assert_awaited_once()
+        self.assertIn("только", interaction.send.await_args.args[0])
+
+    async def test_adventure_stake_routes_to_duel_without_changing_normal_adventure(self):
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None))
+        cog = RpgCommands(bot)
+        interaction = SimpleNamespace(id=1, guild_id=101, bot=bot, send=AsyncMock())
+        with patch.object(cog, "_action", new_callable=AsyncMock) as action:
+            await RpgCommands.rpg_adventure.callback(cog, interaction, "force", "normal", 10)
+            action.assert_awaited_once_with(interaction, "duel", "force", stake=10)
+            action.reset_mock()
+            await RpgCommands.rpg_adventure.callback(cog, interaction, "force", "hard", None)
+            action.assert_awaited_once_with(interaction, "adventure", "force", difficulty="hard")
+            await RpgCommands.rpg_adventure.callback(cog, interaction, "force", "hard", 10)
+        action.assert_awaited_once()
+        self.assertIn("Уберите параметр сложности", interaction.send.await_args.args[0])
 
     async def test_recipes_and_craft_suggestions_reflect_players_research(self):
         hero = new_player("Веста", "guardian")

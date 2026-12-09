@@ -8,10 +8,12 @@ from app.modules.interaction_response import (
     get_interaction_command_name,
     send_interaction_response,
 )
+from app.modules.rpg_coin_transfer import MAX_COIN_TRANSFER, launch_coin_transfer
 from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
 from app.modules.rpg_expedition_ui import ExpeditionController
 from app.modules.rpg_help import TUTORIAL_PAGES
 from app.modules.rpg_loot_filter_ui import LootFilterLauncher
+from app.modules.rpg_market import MarketLauncher
 from app.modules.rpg_party import launch_party
 from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_quest_ui import QuestController
@@ -211,7 +213,7 @@ class RpgCommands(commands.Cog):
             ephemeral=True,
         )
 
-    @rpg.sub_command(name="adventure", description="Отправиться в одиночное приключение")
+    @rpg.sub_command(name="adventure", description="Отправиться в приключение или вызвать зеркало на дуэль")
     async def rpg_adventure(
         self,
         inter: disnake.GuildCommandInteraction,
@@ -224,7 +226,17 @@ class RpgCommands(commands.Cog):
             description="Сложность приключения",
             choices=_discord_choices(rpg_game.DIFFICULTIES),
         ),
+        stake: int | None = commands.Param(
+            default=None, ge=rpg_game.DUEL_MIN_STAKE, le=rpg_game.DUEL_MAX_STAKE,
+            description="Ставка в монетах RPG для дуэли с зеркальным двойником",
+        ),
     ):
+        if stake is not None:
+            if difficulty != "normal":
+                await self._reply(inter, "У дуэли свои правила. Уберите параметр сложности и оставьте ставку.")
+                return
+            await self._action(inter, "duel", approach, stake=stake)
+            return
         await self._action(inter, "adventure", approach, difficulty=difficulty)
 
     @rpg.sub_command(name="explore", description="Исследовать местность и собрать находки")
@@ -296,7 +308,8 @@ class RpgCommands(commands.Cog):
 
     @rpg.sub_command(name="shop", description="Посмотреть товары и цены")
     async def rpg_shop(self, inter: disnake.GuildCommandInteraction):
-        await self._reply(inter, rpg_game.shop())
+        view = MarketLauncher(self.storage, inter.guild_id, inter.author.id)
+        await send_interaction_response(inter, rpg_game.shop(), view=view, ephemeral=True)
 
     @rpg.sub_command(name="buy", description="Купить предмет в лавке")
     async def rpg_buy(
@@ -405,12 +418,12 @@ class RpgCommands(commands.Cog):
         ]
         await self._reply(inter, "**Лучшие персонажи сервера**\n" + "\n".join(rows), public=True)
 
-    @rpg.sub_command(name="trade", description="Предложить обмен или продажу предметов другому игроку")
+    @rpg.sub_command(name="trade", description="Обменять или продать предметы, перевести монеты")
     async def rpg_trade(
         self,
         inter: disnake.GuildCommandInteraction,
         member: disnake.Member = commands.Param(description="Кому предложить сделку"),
-        offer: str = commands.Param(description="Что вы отдаёте"),
+        offer: str | None = commands.Param(default=None, description="Что вы отдаёте из сумки при сделке"),
         request: str | None = commands.Param(default=None, description="Что хотите получить при обмене"),
         offer_quantity: int = commands.Param(default=1, ge=1, le=99, description="Сколько предметов отдаёте"),
         request_quantity: int = commands.Param(
@@ -419,7 +432,19 @@ class RpgCommands(commands.Cog):
         price: int | None = commands.Param(
             default=None, ge=1, le=MAX_TRADE_PRICE, description="Цена всех предметов в монетах при продаже",
         ),
+        coins: int | None = commands.Param(
+            default=None, ge=1, le=MAX_COIN_TRANSFER, description="Сколько монет перевести без обмена",
+        ),
     ):
+        if coins is not None:
+            if offer or request or price is not None or offer_quantity != 1 or request_quantity != 1:
+                await self._reply(inter, "Для перевода заполните только `member` и `coins`.")
+                return
+            await launch_coin_transfer(inter, self.storage, member, coins)
+            return
+        if offer is None:
+            await self._reply(inter, "Выберите предмет в `offer` или укажите сумму перевода в `coins`.")
+            return
         await launch_trade(
             inter, self.storage, member, offer, request, offer_quantity, request_quantity, price=price,
         )

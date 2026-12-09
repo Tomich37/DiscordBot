@@ -8,8 +8,10 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
 from app.modules.alchemy_connect import RpgPlayer
+from app.modules.rpg_coin_transfer import transfer_coins
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
 from app.modules.rpg_game import RpgError, act, new_player, set_loot_filter
+from app.modules.rpg_market import MARKET_PRICES, ROTATION_SECONDS, buy_market_item, market_goods
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import Trade
 
@@ -155,6 +157,29 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
             await self.storage.mutate_party(1, [3, 4], second.exchange)
         self.assertEqual(await self.storage.get(1, 4), buyer_after)
         self.assertEqual(await self.storage.get(1, 3), seller_before)
+
+    async def test_transferred_coins_can_fund_only_one_purchase_per_market_rotation(self):
+        sender = new_player("Олег", "guardian")
+        sender["coins"] = 100
+        receiver = new_player("Мира", "scout")
+        receiver["coins"] = 0
+        item = market_goods(1, 0)[0]
+        price = MARKET_PRICES[item]
+        await self.storage.create(1, 2, sender)
+        await self.storage.create(1, 3, receiver)
+        await self.storage.mutate_party(1, [2, 3], lambda players: transfer_coins(players, 2, 3, 80))
+
+        await self.storage.mutate(1, 3, lambda player: buy_market_item(player, 1, 0, item, now=0))
+        after = await self.storage.get(1, 3)
+        self.assertEqual(after["coins"], 80 - price)
+        self.assertEqual(after["inventory"][item], 1)
+        self.assertEqual((await self.storage.get(1, 2))["coins"], 20)
+        for timestamp in (1, ROTATION_SECONDS):
+            with self.assertRaises(RpgError):
+                await self.storage.mutate(
+                    1, 3, lambda player: buy_market_item(player, 1, 0, item, now=timestamp)
+                )
+        self.assertEqual(await self.storage.get(1, 3), after)
 
     async def test_party_reward_requires_all_players_and_rolls_back_on_error(self):
         await self.storage.create(1, 2, {"coins": 1})
