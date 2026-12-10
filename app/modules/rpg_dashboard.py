@@ -16,9 +16,9 @@ from app.modules.rpg_talents import TREES, known_talents
 _NO_MENTIONS = disnake.AllowedMentions.none()
 _NEW_HERO = "Создайте героя, чтобы отправиться в первый поход."
 _ROLE_HINTS = {
-    "guardian": "Крепкий герой, прикрывает отряд",
-    "scout": "Находит слабые места противника",
-    "mystic": "Помогает раненым союзникам",
+    "guardian": "Сила · прикрывает отряд",
+    "scout": "Смекалка · бьёт по слабым местам",
+    "mystic": "Оберег · лечит раненых союзников",
 }
 _DIFFICULTY_HINTS = {
     "easy": "Меньше риска и скромнее награда",
@@ -64,6 +64,7 @@ class Dashboard(disnake.ui.View):
             self._button("Создать героя", "create", primary=True)
             return _NEW_HERO
 
+        rpg_game.sync_health(player)
         bag = player["inventory"]
         if page == "journey":
             current = player.get(JOURNEY_KEY)
@@ -110,8 +111,7 @@ class Dashboard(disnake.ui.View):
                 return rpg_game.companion_status(player) + "\n\nОтправить спутника или забрать находки можно через `/rpg companion`."
             return "Спутника можно выбрать через `/rpg companion adopt`. Он будет приносить материалы."
         if page == "details":
-            self._button("К герою", "home")
-            return rpg_game.profile(player)
+            return self._attributes_page(player)
 
         self._button("В поход", "journey", primary=True)
         self._button("Сумка", "pack")
@@ -130,16 +130,48 @@ class Dashboard(disnake.ui.View):
         known = known_talents(player)
         tree = TREES[role]
         lines = [f"**Таланты · {rpg_game.ROLES[role]}** · ур. **{player['level']}**"]
-        lines.extend(f"✓ **{tree[key].name}** — {tree[key].description(player['level'], known)}" for key in known)
+        power = rpg_game.talent_attribute_power(player)
+        lines.extend(
+            f"✓ **{tree[key].name}** — {tree[key].description(player['level'], known, attribute_power=power)}"
+            for key in known
+        )
         upcoming = [
             f"• **Ур. {talent.level}** — {talent.name} · {'Активный' if talent.cooldown else 'Пассивный'}"
             for talent in tree.values() if talent.level > player["level"]
         ]
         if upcoming:
             lines.extend(("", "**Откроются позже**", *upcoming))
-        lines.extend(("", "Таланты открываются и усиливаются с уровнем."))
+        main = rpg_game.ATTRIBUTES[rpg_game.ROLE_APPROACH[role]]
+        lines.extend(("", f"Уровень открывает таланты. {main} усиливает активные умения класса."))
         self._button("К герою", "home")
         return "\n".join(lines)
+
+    def _attributes_page(self, player):
+        self._button("К герою", "home")
+        text = rpg_game.profile(player)
+        if not player["skill_points"]:
+            return text
+        if player.get(JOURNEY_KEY) or player.get("active_quest_id"):
+            return f"{text}\nРаспределить очки можно после возвращения."
+
+        picker = disnake.ui.StringSelect(
+            placeholder="Куда вложить 1 очко?", row=1,
+            options=[
+                disnake.SelectOption(label=label, value=key, description=rpg_game.ATTRIBUTE_HINTS[key])
+                for key, label in rpg_game.ATTRIBUTES.items()
+            ],
+        )
+
+        async def train(inter):
+            values = inter.values or []
+            if len(values) != 1 or values[0] not in rpg_game.ATTRIBUTES:
+                await inter.response.send_message("Выберите характеристику из списка.", ephemeral=True)
+                return
+            await self._handle(inter, "details", operation=lambda current: rpg_game.act(current, "train", values[0]))
+
+        picker.callback = train
+        self.add_item(picker)
+        return text
 
     def _difficulty_picker(self):
         select = disnake.ui.StringSelect(
@@ -165,16 +197,15 @@ class Dashboard(disnake.ui.View):
     def _gear_page(self, player):
         self._button("К сумке", "pack")
         lines = ["**Снаряжение**", *rpg_game.equipment_lines(player, by_location=True)]
-        if player.get(JOURNEY_KEY):
-            return "\n".join([*lines, "", "Экипировку можно поменять после одиночного похода."])
+        if player.get(JOURNEY_KEY) or player.get("active_quest_id"):
+            return "\n".join([*lines, "", "Экипировку можно поменять после возвращения."])
         equipped = player["equipment"].copy()
         wear = []
         for key in rpg_game.action_choices(player, "equip"):
             item = rpg_game.ITEMS[key]
             location = rpg_game.equipment_location(item)
-            bonus = rpg_game.APPROACHES[item.approach] if item.approach else "Защита"
             wear.append(disnake.SelectOption(
-                label=item.name, value=key, description=f"{location} · {bonus} +{item.power}",
+                label=item.name, value=key, description=f"{location} · {rpg_game.equipment_bonus_text(item)}",
             ))
         remove = [
             disnake.SelectOption(

@@ -90,6 +90,14 @@ class SoloGameTests(unittest.TestCase):
         with self.assertRaises(RpgError):
             self.turn("precise")
 
+    def test_scout_primary_stat_strengthens_a_spell_and_gives_evasion(self):
+        self.hero["skill"]["wit"] = 15
+        open_journey(self.hero, "normal", now=10, rng=FixedRoll(route=2))
+        self.assertIn("Урон врагу: 11", self.turn("precise", roll=1))
+        self.assertEqual(self.hero[JOURNEY_KEY]["enemy_hp"], 5)
+        self.assertEqual(self.hero["hp"], self.hero["max_hp"])
+        self.assertIn("Смекалка помогла уклониться", self.hero[JOURNEY_KEY]["last_event"])
+
     def test_hard_route_requires_search_then_monster_then_boss(self):
         self.hero["equipment"] = {"armor": "coat", "offhand": "tide_shield"}
         self.hero["skill"]["wit"] = 3

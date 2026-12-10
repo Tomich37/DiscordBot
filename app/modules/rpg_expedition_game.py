@@ -4,7 +4,7 @@ import math
 import time
 from uuid import uuid4
 
-from app.modules.rpg_game import ITEMS, RpgError, award, credit_loot, ensure_no_solo_journey, ensure_rest_finished
+from app.modules.rpg_game import ITEMS, RpgError, adventure_reward, credit_loot, ensure_no_solo_journey, ensure_rest_finished
 
 
 DEFAULT_ROUTE = "lowland"
@@ -150,7 +150,7 @@ def expedition_action(
         if not cargo:
             return "Экспедиция завершена. Вы вернулись без добычи."
         outcome = "\n".join(credit_loot(player, key, count) for key, count in sorted(cargo.items()))
-        reward = award(player, sum(cargo.values()) * 2, 0)
+        reward = adventure_reward(player, sum(cargo.values()) * 2, 0)
         return f"Экспедиция завершена.\n{outcome}\n{reward}"
 
     if action in DIRECTIONS:

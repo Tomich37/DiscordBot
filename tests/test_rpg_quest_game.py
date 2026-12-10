@@ -32,6 +32,17 @@ class RpgQuestGameTests(unittest.TestCase):
         self.act(2, "spell:mending:1")
         self.assertEqual(self.quest["fighters"]["1"]["hp"], 86)
 
+    def test_mystic_primary_stat_strengthens_ally_healing(self):
+        self.players[2] = new_player("Север", "mystic")
+        self.players[2]["skill"]["ward"] = 12
+        self.players[1]["hp"] = 20
+        self.start()
+        choices = {action: hint for action, _, hint in spell_choices(self.quest, 2)}
+        self.assertIn("11 здоровья", choices["spell:mending:1"])
+        self.act(1, "guard")
+        self.act(2, "spell:mending:1")
+        self.assertEqual(self.quest["fighters"]["1"]["hp"], 29)
+
     def test_complete_both_encounters_rewards_once_after_reload(self):
         self.start()
         self.assertIn("Соляной дозорный", describe(self.quest))

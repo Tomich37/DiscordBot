@@ -9,6 +9,7 @@ from app.modules.rpg_game import (
     RpgError,
     act,
     action_choices,
+    adventure_reward,
     approach_bonus,
     armor_bonus,
     award,
@@ -24,6 +25,8 @@ from app.modules.rpg_game import (
     sell_price,
     set_loot_filter,
     settle_rest,
+    sync_health,
+    talent_attribute_power,
 )
 from app.modules.rpg_talents import TALENTS, TREES, known_talents
 
@@ -52,6 +55,35 @@ class RpgGameTests(unittest.TestCase):
         act(self.player, "train", "force")
         self.assertEqual(self.player["skill_points"], 1)
         self.assertEqual(approach_bonus(self.player, "force"), 4)
+
+    def test_existing_character_gets_gear_and_training_health_once(self):
+        self.player["skill"] = {"force": 3, "wit": 1, "ward": 0}
+        self.player["skill_points"] = 4
+        self.player["equipment"]["armor"] = "coat"
+        self.player["hp"] = 16
+        sync_health(self.player)
+        self.assertEqual((self.player["hp"], self.player["max_hp"]), (19, 38))
+        act(self.player, "train", "endurance", quantity=4)
+        self.assertEqual((self.player["hp"], self.player["max_hp"]), (23, 46))
+        self.assertEqual(self.player["skill_points"], 0)
+        sync_health(self.player)
+        self.assertEqual((self.player["hp"], self.player["max_hp"]), (23, 46))
+        act(self.player, "unequip", "armor")
+        self.assertEqual((self.player["hp"], self.player["max_hp"]), (20, 40))
+
+    def test_primary_stat_and_lucky_rewards_use_training_and_items(self):
+        self.player["skill_points"] = 20
+        act(self.player, "train", "force", quantity=5)
+        act(self.player, "train", "luck", quantity=15)
+        self.player["inventory"]["spear"] = 1
+        act(self.player, "equip", "spear")
+        self.assertEqual(approach_bonus(self.player, "force"), 11)
+        self.assertEqual(talent_attribute_power(self.player), 2)
+        reward = adventure_reward(self.player, 12, 20, rng=FirstChoice(1))
+        self.assertIn("Удача: +3 монет", reward)
+        self.assertIn("Удачная находка", reward)
+        self.assertEqual(self.player["coins"], 37)
+        self.assertEqual(self.player["inventory"]["driftwood"], 1)
 
     def test_talents_unlock_automatically_up_to_level_cap_for_existing_hero(self):
         self.player["talents"] = {"guardian": ["bastion"]}
@@ -107,9 +139,9 @@ class RpgGameTests(unittest.TestCase):
 
     def test_duel_pays_win_refunds_draw_and_respects_armor_on_loss(self):
         examples = (
-            ((9, 10), "Победа", 19, 32, 8),
-            ((8, 10), "Ничья", 14, 32, 0),
-            ((1, 10), "Поражение", 4, 30, 0),
+            ((9, 10), "Победа", 19, 38, 8),
+            ((8, 10), "Ничья", 14, 38, 0),
+            ((1, 10), "Поражение", 4, 36, 0),
         )
         for rolls, message, coins, hp, xp in examples:
             with self.subTest(message=message):
@@ -171,7 +203,7 @@ class RpgGameTests(unittest.TestCase):
 
         act(self.player, "class", "mystic", now=1000)
 
-        self.assertEqual((self.player["role"], self.player["hp"], self.player["max_hp"]), ("mystic", 15, 29))
+        self.assertEqual((self.player["role"], self.player["hp"], self.player["max_hp"]), ("mystic", 18, 35))
         self.assertNotIn("prepared_ability", self.player)
         for field in ("xp", "level", "inventory", "equipment", "coins", "skill_points", "skill"):
             self.assertEqual(self.player[field], before[field])

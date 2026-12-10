@@ -1,5 +1,6 @@
 """Правила групповых экспедиций и раундов боя."""
 
+import random
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -10,12 +11,16 @@ from app.modules.rpg_game import (
     ROLE_APPROACH,
     RpgError,
     _remove_item,
+    adventure_reward,
     approach_bonus,
     armor_bonus,
-    award,
+    check_bonus,
+    combat_bonus,
     credit_loot,
+    dodge_chance,
     ensure_no_solo_journey,
     ensure_rest_finished,
+    talent_attribute_power,
 )
 from app.modules.rpg_talents import MAX_LEVEL, TALENTS, active_talents, attack_growth, combat_xp, known_talents, passive_bonus
 
@@ -80,6 +85,7 @@ def _snapshot(player: dict, now: float) -> dict:
     role = player["role"]
     level = min(MAX_LEVEL, player["level"])
     talents = known_talents(player)
+    force_bonus = combat_bonus(approach_bonus(player, "force"))
     fighter = {
         "role": role,
         "name": player["name"],
@@ -89,7 +95,11 @@ def _snapshot(player: dict, now: float) -> dict:
         "initial_hp": player["hp"],
         "max_hp": player["max_hp"],
         "armor": armor_bonus(player) + passive_bonus(talents, "armor", level),
-        "power": 5 + min(6, max(0, approach_bonus(player, ROLE_APPROACH[role]))) + attack_growth(level),
+        "power": 5 + check_bonus(approach_bonus(player, ROLE_APPROACH[role]), base=6) + attack_growth(level) + force_bonus,
+        "force_bonus": force_bonus,
+        "healing_bonus": combat_bonus(approach_bonus(player, "ward")),
+        "evasion": dodge_chance(approach_bonus(player, "wit")),
+        "attribute_power": talent_attribute_power(player),
         "retreated": False,
     }
     companion = player.get("companion")
@@ -130,7 +140,7 @@ def spell_choices(state: dict, actor_id: int) -> list[tuple[str, str, str]]:
     for skill, spell in active_talents(known).items():
         if fighter.get("talent_ready", {}).get(skill, 0) > state["round"]:
             continue
-        description = spell.description(fighter.get("level", 1), known)
+        description = spell.description(fighter.get("level", 1), known, attribute_power=fighter.get("attribute_power", 0))
         if spell.effect == "heal":
             for target, ally in live.items():
                 if ally["hp"] < ally["max_hp"]:
@@ -178,7 +188,7 @@ def _set_enemy(state: dict, stage: int) -> None:
     state.pop("mark_until", None)
 
 
-def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: float) -> str:
+def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: float, *, rng=random) -> str:
     state.update(phase=phase, deadline=None, votes={})
     lines = [reason]
     reef = state.get("route", "strait") == "reef"
@@ -195,7 +205,7 @@ def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: fl
         player.pop("active_quest_id")
         player["party_ready_at"] = ready_at.isoformat()
         if phase == "complete" and not fighter["retreated"]:
-            reward = award(player, combat_xp(45, fighter.get("level", 1)), 28, loot)
+            reward = adventure_reward(player, combat_xp(45, fighter.get("level", 1)), 28, loot, rng=rng)
             if epic_reward:
                 reward += f" За возвращение всем отрядом — {credit_loot(player, 'epic_cache')}"
             lines.append(f"<@{key}> — {reward}")
@@ -204,7 +214,7 @@ def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: fl
     return reason
 
 
-def _advance(state: dict, players: dict[int, dict], now: float) -> str:
+def _advance(state: dict, players: dict[int, dict], now: float, rng) -> str:
     if not state["votes"]:
         return _end(state, players, "failed", "Раунд остался без действий. Вылазка закончилась.", now)
 
@@ -240,12 +250,12 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
         elif action == "guard":
             guardian = fighter["role"] == "guardian"
             defense = (5 if guardian else 3) + _companion_bonus(fighter, "guard")
-            cover = max(cover, defense + passive_bonus(known, "shielding", level))
+            cover = max(cover, defense + fighter.get("force_bonus", 0) + passive_bonus(known, "shielding", level))
             if guardian:
                 state["reserve_cover"] = GUARDIAN_CARRYOVER
         elif action == "support":
             healing = (5 if fighter["role"] == "mystic" else 3) + _companion_bonus(fighter, "support")
-            healing += passive_bonus(known, "healing", level)
+            healing += fighter.get("healing_bonus", 0) + passive_bonus(known, "healing", level)
             supports.append((healing, False))
         elif action == "ward":
             cover = max(cover, WARD_COVER)
@@ -255,7 +265,7 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
         elif action and action.startswith("spell:"):
             skill, _, target = action.removeprefix("spell:").partition(":")
             spell = TALENTS[skill]
-            effect = spell.strength(level, known)
+            effect = spell.strength(level, known, attribute_power=fighter.get("attribute_power", 0))
             fighter.setdefault("talent_ready", {})[skill] = state["round"] + spell.cooldown
             if spell.effect == "strike":
                 power += effect
@@ -290,7 +300,7 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
     supply_summary = f" {' '.join(supply_log)}" if supply_log else ""
     state["enemy_hp"] = max(0, state["enemy_hp"] - power)
     if state["enemy_hp"] == 0 and state["stage"] == 1:
-        return _end(state, players, "complete", victory + supply_summary, now)
+        return _end(state, players, "complete", victory + supply_summary, now, rng=rng)
     if state["round"] >= MAX_ROUNDS:
         return _end(state, players, "failed", "Начался шторм, и отряду пришлось вернуться." + supply_summary, now)
 
@@ -304,15 +314,22 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
             state.pop("mark_until", None)
         targets = list(live) if hits_party else [list(live)[(state["round"] - 1) % len(live)]]
         damage = 0
+        evaded = 0
         for key in targets:
             fighter = live[key]
             padding = 3 if key not in votes else 0
             hit = min(fighter["hp"], max(0, danger - weaken - cover - fighter["armor"] - padding))
+            chance = fighter.get("evasion", 0)
+            if hit and chance and rng.randint(1, 100) <= chance:
+                evaded += 1
+                continue
             fighter["hp"] -= hit
             damage += hit
         if not _alive(state):
             return _end(state, players, "failed", "Отряд потерял силы и покинул маршрут без награды." + supply_summary, now)
         note = f"Урон по противнику: {power}. Урон по отряду: {damage}."
+        if evaded:
+            note += f" Уклонений: {evaded}."
         if healed:
             note += f" Восстановлено здоровья: {healed}."
         state["stage_round"] += 1
@@ -384,6 +401,7 @@ def apply_action(
     now: float,
     *,
     expected_round: int | None = None,
+    rng=random,
 ) -> str:
     """Применяет действие к сохранённому квесту под общей транзакцией."""
     phase = state["phase"]
@@ -392,7 +410,7 @@ def apply_action(
             return ""
         if phase == "lobby":
             return _end(state, players, "cancelled", "Время сбора вышло.", now)
-        return _advance(state, players, now)
+        return _advance(state, players, now, rng)
     if phase not in ACTIVE_PHASES:
         raise RpgError("Этот квест уже завершён.")
     if expected_round is not None and expected_round != state["round"]:
@@ -423,7 +441,7 @@ def apply_action(
         _spend_supply(action, player, live, state["votes"])
     state["votes"][key] = action
     if state["votes"].keys() == live.keys():
-        return _advance(state, players, now)
+        return _advance(state, players, now, rng)
     return f"Вы выбрали «{label}»."
 
 

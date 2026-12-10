@@ -130,6 +130,20 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.label for item in view.children], ["К герою"])
         self.cog.storage.mutate.assert_not_awaited()
 
+    async def test_train_attribute_directly_from_profile(self):
+        home = await self.create_from_profile()
+        self.player["skill_points"] = 1
+        more = (await self.click(home, "Ещё")).edit_original_response.await_args.kwargs["view"]
+        profile = (await self.click(more, "Характеристики")).edit_original_response.await_args.kwargs["view"]
+        picker = next(item for item in profile.children if getattr(item, "placeholder", None) == "Куда вложить 1 очко?")
+        selection = self.interaction()
+        selection.values = ["endurance"]
+        await picker.callback(selection)
+        text = selection.edit_original_response.await_args.kwargs["content"]
+        self.assertIn("Выносливость 1", text)
+        self.assertIn("+2 к максимуму здоровья", text)
+        self.assertEqual(self.player["max_hp"], 28)
+
     async def test_equipment_panel_labels_body_locations_and_reuses_equip_rules(self):
         home = await self.create_from_profile()
         self.player["inventory"].update(tideblade=1, tide_shield=1, coat=1)

@@ -393,16 +393,17 @@ class RpgCommands(commands.Cog):
     ):
         await self._action(inter, "chest", rarity, quantity=quantity)
 
-    @rpg.sub_command(name="train", description="Улучшить характеристику за очко развития")
+    @rpg.sub_command(name="train", description="Вложить очки в характеристику героя")
     async def rpg_train(
         self,
         inter: disnake.GuildCommandInteraction,
         skill: str = commands.Param(
             description="Какую характеристику развить",
-            choices=_discord_choices(rpg_game.APPROACHES),
+            choices=_discord_choices(rpg_game.ATTRIBUTES),
         ),
+        quantity: int = commands.Param(default=1, ge=1, le=rpg_game.MAX_LEVEL, description="Сколько очков вложить"),
     ):
-        await self._action(inter, "train", skill)
+        await self._action(inter, "train", skill, quantity=quantity)
 
     @rpg.sub_command(name="ability", description="Подготовить особое умение класса")
     async def rpg_ability(self, inter: disnake.GuildCommandInteraction):

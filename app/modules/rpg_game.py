@@ -18,6 +18,14 @@ class RpgError(ValueError):
 ROLES = {"guardian": "Хранитель", "scout": "Следопыт", "mystic": "Мистик"}
 BASE_HEALTH = {"guardian": 32, "scout": 26, "mystic": 26}
 APPROACHES = {"force": "Сила", "wit": "Смекалка", "ward": "Оберег"}
+ATTRIBUTES = {**APPROACHES, "endurance": "Выносливость", "luck": "Удача"}
+ATTRIBUTE_HINTS = {
+    "force": "Урон обычных атак и сила защиты",
+    "wit": "Уклонение и проверки смекалки",
+    "ward": "Восстановление здоровья и проверки оберега",
+    "endurance": "Максимальное здоровье",
+    "luck": "Больше монет и шанс дополнительной добычи",
+}
 LOCATIONS = {"shore": "Соляной берег", "grove": "Светлая роща", "ruins": "Руины маяка"}
 SLOTS = {"weapon": "Оружие", "offhand": "Щит", "armor": "Защита", "charm": "Талисман"}
 EQUIPMENT_LOCATIONS = {"weapon": "Основная рука", "offhand": "Вторая рука", "armor": "Корпус", "charm": "Пояс"}
@@ -43,6 +51,7 @@ class Item:
     power: int = 0
     heal: int = 0
     two_handed: bool = False
+    stats: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -92,12 +101,12 @@ ITEMS = {
     "ward_tonic": Item("Соляной оберег", 14),
     "field_balm": Item("Походный бальзам", 14),
     "beacon_shard": Item("Осколок маяка", 16),
-    "spear": Item("Копьё дозорного", 32, "weapon", "force", 3),
-    "sling": Item("Праща ловчего", 32, "weapon", "wit", 3),
-    "coat": Item("Штормовой плащ", 28, "armor", power=2),
-    "tide_shield": Item("Щит берегового дозора", 22, "offhand", power=2),
-    "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3),
-    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5, two_handed=True),
+    "spear": Item("Копьё дозорного", 32, "weapon", "force", 3, stats=(("endurance", 2),)),
+    "sling": Item("Праща ловчего", 32, "weapon", "wit", 3, stats=(("luck", 2),)),
+    "coat": Item("Штормовой плащ", 28, "armor", power=2, stats=(("endurance", 3),)),
+    "tide_shield": Item("Щит берегового дозора", 22, "offhand", power=2, stats=(("ward", 2), ("endurance", 2))),
+    "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3, stats=(("luck", 3),)),
+    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5, two_handed=True, stats=(("wit", 2),)),
     "cache": Item("Опечатанный ларец", 12),
     "rare_cache": Item("Редкий ларец", 18),
     "epic_cache": Item("Эпический ларец", 28),
@@ -162,7 +171,7 @@ def new_player(name: str, role: str) -> dict:
         "coins": 14,
         "inventory": {"salve": 1},
         "equipment": {},
-        "skill": dict.fromkeys(APPROACHES, 0),
+        "skill": dict.fromkeys(ATTRIBUTES, 0),
         "skill_points": 0,
         "cooldowns": {},
     }
@@ -238,7 +247,7 @@ def award(player: dict, xp: int, coins: int, loot: str | None = None) -> str:
         player["max_hp"] += health_gain
         player["hp"] += health_gain
     if player["level"] > old_level:
-        result += f" Уровень {player['level']}! Доступны очки навыков: {player['skill_points']}."
+        result += f" Уровень {player['level']}! Очки характеристик: {player['skill_points']}."
         unlocked = [talent.name for talent in TREES[player["role"]].values() if old_level < talent.level <= player["level"]]
         if unlocked:
             result += " Новые таланты: «" + "», «".join(unlocked) + "»."
@@ -247,15 +256,75 @@ def award(player: dict, xp: int, coins: int, loot: str | None = None) -> str:
     return result
 
 
+def item_attributes(item: Item) -> dict[str, int]:
+    bonuses = dict(item.stats)
+    if item.approach:
+        bonuses[item.approach] = bonuses.get(item.approach, 0) + item.power
+    return bonuses
+
+
+def attribute_parts(player: dict, key: str) -> tuple[int, int, int]:
+    trained = player["skill"].get(key, 0)
+    class_bonus = 3 if ROLE_APPROACH[player["role"]] == key else 0
+    gear = sum(item_attributes(ITEMS[item]).get(key, 0) for item in player["equipment"].values())
+    return trained, class_bonus, gear
+
+
 def approach_bonus(player: dict, approach: str) -> int:
-    """Считает бонус от класса, навыков и экипировки."""
-    class_bonus = 3 if ROLE_APPROACH[player["role"]] == approach else 0
-    item_bonus = sum(
-        ITEMS[key].power
-        for key in player["equipment"].values()
-        if ITEMS[key].approach == approach
-    )
-    return player["skill"][approach] + class_bonus + item_bonus
+    return sum(attribute_parts(player, approach))
+
+
+def check_bonus(value: int, base: int = 5) -> int:
+    # Точность растёт медленнее прямых бонусов, чтобы слабости монстров оставались важны.
+    return min(base, value) + min(4, max(0, value - base) // 6)
+
+
+def combat_bonus(value: int) -> int:
+    return min(value, 20) // 4 + max(0, value - 20) // 8
+
+
+def talent_attribute_power(player: dict) -> int:
+    return combat_bonus(approach_bonus(player, ROLE_APPROACH[player["role"]]))
+
+
+def dodge_chance(wit: int) -> int:
+    agility = max(0, wit - 3)
+    return 40 * agility // (agility + 20)
+
+
+def luck_bonuses(luck: int) -> tuple[int, int]:
+    return min(luck, 20) + max(0, luck - 20) // 3, 50 * luck // (luck + 20)
+
+
+def adventure_reward(player: dict, xp: int, coins: int, loot: str | None = None, *, rng=random) -> str:
+    percent, find = luck_bonuses(approach_bonus(player, "luck"))
+    bonus = max(1, coins * percent // 100) if percent and coins else 0
+    result = award(player, xp, coins + bonus, loot)
+    if bonus:
+        result += f" Удача: +{bonus} монет."
+    if find and rng.randint(1, 100) <= find:
+        item = rng.choice(("driftwood", "glowleaf", "copper"))
+        result += f" Удачная находка. {credit_loot(player, item)}"
+    return result
+
+
+def health_bonus(player: dict) -> int:
+    endurance = approach_bonus(player, "endurance")
+    return endurance + min(20, endurance)
+
+
+def sync_health(player: dict) -> None:
+    """Добавляет бонус выносливости в сохранённое здоровье без повторного начисления."""
+    bonus = health_bonus(player)
+    change = bonus - player.get("attribute_health", 0)
+    if not change:
+        return
+    previous_max = player["max_hp"]
+    player["max_hp"] += change
+    # Смена вещей сохраняет долю здоровья и не позволяет лечиться переодеванием.
+    if player["hp"]:
+        player["hp"] = max(1, player["hp"] * player["max_hp"] // previous_max)
+    player["attribute_health"] = bonus
 
 
 def armor_bonus(player: dict) -> int:
@@ -306,7 +375,7 @@ def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, r
         )
         coins = rules.coins + (4 if ability and role == "scout" else 0)
         outcome = f"Вы справились с помощью подхода «{APPROACHES[approach]}» ({score}/{target})."
-        result = award(player, rules.success_xp, coins, loot)
+        result = adventure_reward(player, rules.success_xp, coins, loot, rng=rng)
     else:
         shield = 4 if ability and role == "guardian" else 0
         damage = hurt(player, rng.randint(*rules.damage_range) - shield)
@@ -449,7 +518,7 @@ def _explore(player: dict, location: str, now: float, rng) -> str:
         damage = hurt(player, rng.randint(4, 8))
         return f"{LOCATIONS[location]}: под ногами осыпались ступени. Потеряно здоровья: {damage}.\n{award(player, 7, 0)}"
     loot = rng.choice(SITE_LOOT[location])
-    return f"Вы обследовали место «{LOCATIONS[location]}».\n{award(player, 8, 3, loot)}"
+    return f"Вы обследовали место «{LOCATIONS[location]}».\n{adventure_reward(player, 8, 3, loot, rng=rng)}"
 
 
 def _rest_recovery(rest: dict, now: float) -> int:
@@ -482,6 +551,7 @@ def settle_rest(player: dict, now: float) -> bool:
 
 def ensure_rest_finished(player: dict, now: float) -> None:
     """Разрешает поход при истёкшем привале и блокирует его во время отдыха."""
+    sync_health(player)
     settle_rest(player, now)
     if player.get("rest") is not None:
         raise RpgError("Вы ещё отдыхаете. Дождитесь окончания или прервите привал через `/rpg rest`.")
@@ -511,6 +581,7 @@ def rest_action(
         or (action == "interrupt" and expected_id is None)
     ):
         raise RpgError("Эта панель привала устарела. Откройте актуальную через `/rpg rest`.")
+    sync_health(player)
     if rest is not None:
         if action == "interrupt" or now >= rest["ends_at"]:
             return _finish_rest(player, now)
@@ -585,6 +656,7 @@ def _equip(player: dict, key: str) -> str:
             _add_item(player, previous)
             returned.append(ITEMS[previous].name)
     equipment[item.slot] = key
+    sync_health(player)
     message = f"Экипирован предмет «{item.name}»."
     if returned:
         message += f" Возвращено в сумку: {', '.join(returned)}."
@@ -601,6 +673,7 @@ def _unequip(player: dict, slot: str) -> str:
     if key is None:
         raise RpgError("В этой ячейке нет экипировки.")
     _add_item(player, key)
+    sync_health(player)
     return f"Предмет «{ITEMS[key].name}» возвращён в сумку."
 
 
@@ -660,12 +733,18 @@ def _sell(player: dict, key: str) -> str:
     return f"Предмет «{item.name}» продан. Монеты +{proceeds}."
 
 
-def _train(player: dict, approach: str) -> str:
-    if player["skill_points"] < 1:
-        raise RpgError("Нет свободных очков навыков. Получайте опыт, чтобы повысить уровень.")
-    player["skill_points"] -= 1
-    player["skill"][approach] += 1
-    return f"Навык «{APPROACHES[approach]}» повышен до {player['skill'][approach]}."
+def train_attribute(player: dict, key: str, quantity: int = 1) -> str:
+    ensure_no_solo_journey(player)
+    if player.get("active_quest_id"):
+        raise RpgError("Распределить характеристики можно после завершения квеста.")
+    if key not in ATTRIBUTES or type(quantity) is not int or quantity < 1:
+        raise RpgError("Выберите характеристику и положительное число очков.")
+    if player["skill_points"] < quantity:
+        raise RpgError(f"Свободных очков характеристик: {player['skill_points']}.")
+    player["skill_points"] -= quantity
+    player["skill"][key] = player["skill"].get(key, 0) + quantity
+    sync_health(player)
+    return f"{ATTRIBUTES[key]} +{quantity}. Текущее значение: {approach_bonus(player, key)}."
 
 
 def _ingredient_text(ingredients: dict[str, int]) -> str:
@@ -674,8 +753,10 @@ def _ingredient_text(ingredients: dict[str, int]) -> str:
 
 def choices(action: str) -> dict[str, str]:
     """Даёт справочник вариантов для параметра команды."""
-    if action in ("adventure", "duel", "train"):
+    if action in ("adventure", "duel"):
         return APPROACHES.copy()
+    if action == "train":
+        return ATTRIBUTES.copy()
     if action == "class":
         return ROLES.copy()
     if action == "explore":
@@ -741,7 +822,10 @@ def recipes(player: dict | None = None) -> str:
 
 def shop() -> str:
     """Показывает ассортимент и цены."""
-    return "\n".join(f"• {label}" for label in choices("buy").values())
+    return "\n".join(
+        f"• {label} · {equipment_bonus_text(ITEMS[key])}" if ITEMS[key].slot else f"• {label}"
+        for key, label in choices("buy").items()
+    )
 
 
 ITEM_ACTIONS = {
@@ -751,7 +835,6 @@ ITEM_ACTIONS = {
     "craft": _craft,
     "buy": _buy,
     "sell": _sell,
-    "train": _train,
 }
 
 
@@ -769,6 +852,8 @@ def act(
     """Проверяет параметры и применяет одно игровое действие."""
     if action in {"adventure", "duel", "explore", "class", "equip", "unequip", "use"}:
         ensure_no_solo_journey(player)
+    if action in {"equip", "unequip"} and player.get("active_quest_id"):
+        raise RpgError("Экипировку можно поменять после завершения квеста.")
     if action == "use" and choice in RECIPE_STUDY_COSTS:
         raise RpgError("Этот припас применяется на панели боя в `/rpg quest`.")
     options = choices(action)
@@ -776,6 +861,7 @@ def act(
         raise RpgError("Выберите один из доступных вариантов команды.")
     if now is None:
         now = time.time()
+    sync_health(player)
     if action == "adventure":
         rules = _ADVENTURE_RULES.get(difficulty)
         if rules is None:
@@ -803,6 +889,8 @@ def act(
         return _companion_collect(player, now)
     if action == "companion_status":
         return companion_status(player, now=now)
+    if action == "train":
+        return train_attribute(player, choice, quantity)
     if action in ITEM_ACTIONS:
         if action == "use":
             ensure_rest_finished(player, now)
@@ -812,6 +900,7 @@ def act(
 
 def health_status(player: dict, now: float) -> tuple[int, bool]:
     """Показывает здоровье с учётом уже завершившегося привала."""
+    sync_health(player)
     rest = player.get("rest")
     rest_finished = rest is not None and now >= rest["ends_at"]
     hp = min(player["max_hp"], player["hp"] + rest["recovery"]) if rest_finished else player["hp"]
@@ -822,15 +911,34 @@ def profile(player: dict, *, now: float | None = None) -> str:
     now = time.time() if now is None else now
     hp, rest_finished = health_status(player, now)
     rest = player.get("rest")
-    stats = " · ".join(f"{label} +{approach_bonus(player, key)}" for key, label in APPROACHES.items())
+    main = ROLE_APPROACH[player["role"]]
+    values = {key: approach_bonus(player, key) for key in ATTRIBUTES}
+    coins, loot = luck_bonuses(values["luck"])
+    effects = {
+        "force": f"+{combat_bonus(values['force'])} к урону и прикрытию",
+        "wit": f"{dodge_chance(values['wit'])}% шанс уклониться от удара",
+        "ward": f"+{combat_bonus(values['ward'])} к поддержке и восстановлению в бою",
+        "endurance": f"+{health_bonus(player)} к максимуму здоровья",
+        "luck": f"+{coins}% к монетам, {loot}% шанс дополнительной добычи",
+    }
+    stats = []
+    for key, label in ATTRIBUTES.items():
+        trained, innate, gear = attribute_parts(player, key)
+        parts = [f"развитие {trained}"]
+        if innate:
+            parts.append(f"класс +{innate}")
+        if gear:
+            parts.append(f"вещи +{gear}")
+        stats.append(f"**{label} {values[key]}** ({', '.join(parts)}) · {effects[key]}")
+    stat_lines = "\n".join(stats)
     progression = f"Опыт {player['xp']}/{_xp_required(player['level'])}" if player["level"] < MAX_LEVEL else "Максимальный уровень"
     result = (
         f"**{player['name']}** — {ROLES[player['role']]}\n"
         f"Уровень {player['level']} · {progression}\n"
         f"Здоровье {hp}/{player['max_hp']} · Монеты {player['coins']}\n"
-        f"{stats}\n"
-        f"Умение класса — {ABILITIES[player['role']][0]}.\n"
-        f"Свободные очки навыков: {player['skill_points']}."
+        f"\n{stat_lines}\n\n"
+        f"Основная характеристика — **{ATTRIBUTES[main]}** · +{talent_attribute_power(player)} к силе активных талантов.\n"
+        f"Свободные очки характеристик: **{player['skill_points']}**."
     )
     if rest is None:
         return result
@@ -843,6 +951,13 @@ def equipment_location(item: Item) -> str:
     return "Обе руки" if item.two_handed else EQUIPMENT_LOCATIONS[item.slot]
 
 
+def equipment_bonus_text(item: Item) -> str:
+    bonuses = [f"{ATTRIBUTES[key]} +{value}" for key, value in item_attributes(item).items()]
+    if item.slot in {"armor", "offhand"}:
+        bonuses.insert(0, f"Защита +{item.power}")
+    return ", ".join(bonuses)
+
+
 def equipment_lines(player: dict, *, by_location: bool = False) -> list[str]:
     equipment = player["equipment"]
     equipped = []
@@ -853,6 +968,8 @@ def equipment_lines(player: dict, *, by_location: bool = False) -> list[str]:
         else:
             key = equipment.get(slot)
             name = ITEMS[key].name if key is not None else "пусто"
+            if key is not None:
+                name += f" ({equipment_bonus_text(ITEMS[key])})"
         equipped.append(f"• {label} — {name}")
     return equipped
 
@@ -861,6 +978,6 @@ def inventory(player: dict) -> str:
     bag = []
     for key, count in sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name):
         item = ITEMS[key]
-        location = f" · {equipment_location(item)}" if item.slot else ""
+        location = f" · {equipment_location(item)} · {equipment_bonus_text(item)}" if item.slot else ""
         bag.append(f"• {item.name} ×{count} (`{key}`){location}")
     return "\n".join(["**Сумка**", *(bag or ["В сумке пусто."]), "", "**Экипировка**", *equipment_lines(player)])

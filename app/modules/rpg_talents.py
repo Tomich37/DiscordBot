@@ -15,8 +15,8 @@ class Talent:
     value: int
     cooldown: int = 0
 
-    def description(self, level: int, known: Iterable[str] = ()) -> str:
-        value = self.strength(level, known)
+    def description(self, level: int, known: Iterable[str] = (), *, attribute_power: int = 0) -> str:
+        value = self.strength(level, known, attribute_power=attribute_power)
         text = {
             "strike": f"Наносит {value} урона врагу.",
             "weaken": f"Ослабляет атаку врага на {value} в этом раунде.",
@@ -29,11 +29,11 @@ class Talent:
         }[self.effect]
         return f"{text} Перезарядка: {self.cooldown} х." if self.cooldown else text
 
-    def strength(self, level: int, known: Iterable[str] = ()) -> int:
+    def strength(self, level: int, known: Iterable[str] = (), *, attribute_power: int = 0) -> int:
         if not self.cooldown:
             return self.value + (min(MAX_LEVEL, level) - 1) // 45
         growth = attack_growth(level)
-        value = self.value + (2 * growth if self.effect in {"strike", "heal"} else growth)
+        value = self.value + (2 * growth if self.effect in {"strike", "heal"} else growth) + attribute_power
         if self.effect == "heal":
             value += passive_bonus(known, "healing", level)
         elif self.effect == "cover":

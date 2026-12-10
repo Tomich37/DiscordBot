@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from app.modules.rpg_game import (
     APPROACHES, DIFFICULTIES, JOURNEY_INTERVAL, SOLO_JOURNEY_KEY, RpgError,
-    approach_bonus, award, credit_loot, ensure_rest_finished, hurt,
+    adventure_reward, approach_bonus, check_bonus, combat_bonus, credit_loot, dodge_chance, ensure_rest_finished,
+    hurt, sync_health, talent_attribute_power,
 )
 from app.modules.rpg_talents import MAX_LEVEL, active_talents, attack_growth, combat_xp, known_talents, passive_bonus
 
@@ -98,7 +99,7 @@ def open_journey(player: dict, difficulty: str, *, now=None, rng=random) -> str:
     return "Выберите действие, чтобы сделать ход."
 
 
-def _finish(player: dict, state: dict, now: float, success: bool, note: str) -> str:
+def _finish(player: dict, state: dict, now: float, success: bool, note: str, *, rng=random) -> str:
     del player[JOURNEY_KEY]
     player["cooldowns"]["journey"] = now + JOURNEY_INTERVAL
     if not success:
@@ -106,15 +107,16 @@ def _finish(player: dict, state: dict, now: float, success: bool, note: str) -> 
     xp, coins, chest = _REWARDS[state["difficulty"]]
     loot = chest if any(stage in ENEMIES for stage in state["route"]) else None
     experience = combat_xp(xp, player["level"])
-    summary = [note, "Поход завершён.", award(player, experience, coins + state.get("bonus_coins", 0), loot)]
+    reward = adventure_reward(player, experience, coins + state.get("bonus_coins", 0), loot, rng=rng)
+    summary = [note, "Поход завершён.", reward]
     summary.extend(credit_loot(player, item) for item in state["cargo"])
     return "\n".join(summary)
 
 
-def _next_stage(player: dict, state: dict, now: float, note: str) -> str:
+def _next_stage(player: dict, state: dict, now: float, note: str, rng) -> str:
     state["stage"] += 1
     if state["stage"] == len(state["route"]):
-        return _finish(player, state, now, True, note)
+        return _finish(player, state, now, True, note, rng=rng)
     _enter_stage(state)
     state["last_event"] = note
     state["token"] = _token()
@@ -145,17 +147,18 @@ def journey_action(player: dict, action: str, expected_token: str, *, now=None, 
     if action == "retreat":
         return _finish(player, state, now, False, "Вы вернулись без награды. Полученный урон сохранился.")
 
+    sync_health(player)
     if name in CHECKS:
         _, targets, item = CHECKS[name]
         target = targets[list(APPROACHES).index(action)]
-        score = rng.randint(1, 8) + 5 + min(5, approach_bonus(player, action))
+        score = rng.randint(1, 8) + 5 + check_bonus(approach_bonus(player, action))
         if score >= target:
             state["cargo"].append(item)
-            return _next_stage(player, state, now, f"Проверка пройдена ({score}/{target}). Вы нашли материал.")
+            return _next_stage(player, state, now, f"Проверка пройдена ({score}/{target}). Вы нашли материал.", rng)
         note = f"Проверка не удалась ({score}/{target}). Вы остались без находки."
         if len(state["route"]) == 1:
             return _finish(player, state, now, False, note)
-        return _next_stage(player, state, now, note)
+        return _next_stage(player, state, now, note, rng)
     return _combat_round(player, state, ENEMIES[name], action, now, rng, spells.get(action))
 
 
@@ -169,6 +172,8 @@ def _combat_round(player: dict, state: dict, enemy: Enemy, action: str, now: flo
     hero_level = player["level"]
     incoming = _incoming_damage(enemy, intent, level)
     known = known_talents(player)
+    force_bonus = combat_bonus(approach_bonus(player, "force"))
+    wit = approach_bonus(player, "wit")
     lines = []
     if spell is not None:
         ready = state.get("talent_ready", {}).get(action, 0) - state["round"]
@@ -177,7 +182,7 @@ def _combat_round(player: dict, state: dict, enemy: Enemy, action: str, now: flo
         if spell.effect == "heal" and player["hp"] == player["max_hp"]:
             raise RpgError("Герой уже здоров. Выберите другое действие.")
         state.setdefault("talent_ready", {})[action] = state["round"] + spell.cooldown
-        effect = spell.strength(hero_level, known)
+        effect = spell.strength(hero_level, known, attribute_power=talent_attribute_power(player))
         if spell.effect == "strike":
             state["enemy_hp"] = max(0, state["enemy_hp"] - effect)
             lines.append(f"{spell.name}. Урон врагу: {effect}.")
@@ -193,13 +198,13 @@ def _combat_round(player: dict, state: dict, enemy: Enemy, action: str, now: flo
         target = enemy.defense[list(APPROACHES).index(action)]
         prepared = player.pop("prepared_ability", False)
         role = player["role"]
-        bonus = min(5, approach_bonus(player, action)) + (2 if state.pop("focus", False) else 0)
+        bonus = check_bonus(approach_bonus(player, action)) + (2 if state.pop("focus", False) else 0)
         ability_bonus = (4 if role == "scout" else 2) if prepared else 0
         score = rng.randint(1, 8) + 5 + bonus + ability_bonus
         margin = score - target
         if margin >= 0:
             damage = 3 + min(4, margin // 2) + (2 if target == min(enemy.defense) else 0)
-            damage += attack_growth(level) + passive_bonus(known, "attack", hero_level)
+            damage += attack_growth(level) + force_bonus + passive_bonus(known, "attack", hero_level)
             state["enemy_hp"] = max(0, state["enemy_hp"] - damage)
             lines.append(f"{APPROACHES[action]}: {score}/{target}. Урон врагу: {damage}.")
             if intent == "heavy" and margin >= 3:
@@ -214,17 +219,18 @@ def _combat_round(player: dict, state: dict, enemy: Enemy, action: str, now: flo
         if prepared:
             lines.append("Сработало подготовленное умение.")
             if role == "mystic":
-                recovery = min(6, player["max_hp"] - player["hp"])
+                healing = 6 + combat_bonus(approach_bonus(player, "ward"))
+                recovery = min(healing, player["max_hp"] - player["hp"])
                 player["hp"] += recovery
                 if recovery:
                     lines.append(f"Здоровье +{recovery}.")
     elif action == "guard":
-        cover = (6 if player["role"] == "guardian" else 5) + passive_bonus(known, "shielding", hero_level)
+        cover = (6 if player["role"] == "guardian" else 5) + force_bonus + passive_bonus(known, "shielding", hero_level)
         incoming = max(0, incoming - cover)
         state["focus"] = True
         lines.append("Вы прикрылись. Следующая атака получит +2.")
     elif action == "dodge":
-        score = rng.randint(1, 8) + 3 + min(4, approach_bonus(player, "wit"))
+        score = rng.randint(1, 8) + 3 + check_bonus(wit)
         if score >= enemy.speed:
             incoming = 0
             state["focus"] = True
@@ -232,15 +238,20 @@ def _combat_round(player: dict, state: dict, enemy: Enemy, action: str, now: flo
         else:
             lines.append(f"Уклонение не удалось ({score}/{enemy.speed}).")
     else:
-        recovered = min(3, player["max_hp"] - player["hp"])
+        healing = 3 + combat_bonus(approach_bonus(player, "ward"))
+        recovered = min(healing, player["max_hp"] - player["hp"])
         player["hp"] += recovered
         lines.append(f"Вы перевели дух. Здоровье +{recovered}.")
 
     if state["enemy_hp"] == 0:
-        return _next_stage(player, state, now, " ".join((*lines, f"«{enemy.name}» повержен.")))
+        return _next_stage(player, state, now, " ".join((*lines, f"«{enemy.name}» повержен.")), rng)
     if incoming:
         armor = passive_bonus(known, "armor", hero_level)
-        lines.append(f"Враг нанёс {hurt(player, incoming - armor)} урона.")
+        evasion = dodge_chance(wit) if action != "dodge" else 0
+        if evasion and rng.randint(1, 100) <= evasion:
+            lines.append("Смекалка помогла уклониться от удара.")
+        else:
+            lines.append(f"Враг нанёс {hurt(player, incoming - armor)} урона.")
     if player["hp"] == 0:
         return _finish(player, state, now, False, " ".join((*lines, "Вам пришлось отступить. Отдохните перед новым походом.")))
     if state["round"] >= _MAX_ROUNDS:
@@ -255,7 +266,8 @@ def journey_panel(player: dict) -> str:
     state = player[JOURNEY_KEY]
     name = state["route"][state["stage"]]
     heading = f"Этап {state['stage'] + 1}/{len(state['route'])} · сложность: {DIFFICULTIES[state['difficulty']]}"
-    bonuses = " · ".join(f"{label} +{min(5, approach_bonus(player, key))}" for key, label in APPROACHES.items())
+    sync_health(player)
+    bonuses = " · ".join(f"{label} +{check_bonus(approach_bonus(player, key))}" for key, label in APPROACHES.items())
     if name in CHECKS:
         title, targets, _ = CHECKS[name]
         stats = " · ".join(f"{label} **{target}**" for label, target in zip(APPROACHES.values(), targets))

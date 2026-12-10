@@ -7,7 +7,9 @@ import disnake
 
 from app.modules.interaction_response import send_interaction_response
 from app.modules.rpg_channel import allow_component
-from app.modules.rpg_game import PARTY_COOLDOWN_SECONDS, RpgError, award, ensure_no_solo_journey, ensure_rest_finished, hurt
+from app.modules.rpg_game import (
+    PARTY_COOLDOWN_SECONDS, RpgError, adventure_reward, award, ensure_no_solo_journey, ensure_rest_finished, hurt,
+)
 
 
 PARTY_LIMIT = 5
@@ -56,7 +58,7 @@ def resolve_party(players, routes, situation, now):
 
     for user_id, player in players.items():
         player["party_ready_at"] = (now + PARTY_COOLDOWN).isoformat()
-        reward = award(player, 24, 14, "copper") if success else award(player, 6, 0)
+        reward = adventure_reward(player, 24, 14, "copper") if success else award(player, 6, 0)
         damage = hurt(player, 3) if not success else 0
         damage_text = f" Потеря здоровья: {damage}." if damage else ""
         lines.append(f"<@{user_id}> — {reward}{damage_text}")
