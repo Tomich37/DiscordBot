@@ -31,31 +31,6 @@ EPHEMERAL_SLASH_COMMANDS = frozenset({
     "alchemy_inventory",
     "alchemy_recipes",
     "balance",
-    "rpg ability",
-    "rpg adventure",
-    "rpg buy",
-    "rpg chest",
-    "rpg class",
-    "rpg companion adopt",
-    "rpg companion collect",
-    "rpg companion send",
-    "rpg companion status",
-    "rpg craft",
-    "rpg create",
-    "rpg equip",
-    "rpg expedition",
-    "rpg explore",
-    "rpg inventory",
-    "rpg profile",
-    "rpg quest",
-    "rpg recipes",
-    "rpg rest",
-    "rpg sell",
-    "rpg shop",
-    "rpg train",
-    "rpg tutorial",
-    "rpg unequip",
-    "rpg use",
     "sport create",
     "sport finish",
     "sport join",
@@ -110,9 +85,8 @@ async def acknowledge_slash_command(bot, inter, command_name: str) -> None:
     ):
         return
 
-    amount_option = "coins" if command_name == "rpg trade" else None
-    options = getattr(inter, "filled_options", None) if amount_option else None
-    ephemeral = command_name in EPHEMERAL_SLASH_COMMANDS or bool(options and amount_option in options)
+    # Проверка канала RPG может отклонить любую команду, поэтому подтверждение должно быть личным.
+    ephemeral = root_command_name in {"rpg", "rpg_admin"} or command_name in EPHEMERAL_SLASH_COMMANDS
     logger = getattr(bot, "logger", _LOGGER)
     if not await defer_interaction(inter, logger, f"/{command_name}", ephemeral=ephemeral):
         raise InitialResponseUnavailable("Discord не принял подтверждение команды.")

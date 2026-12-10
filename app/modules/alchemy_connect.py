@@ -195,6 +195,13 @@ class RpgQuest(Base):
     state = Column(JSON, nullable=False)
 
 
+class RpgGuildSettings(Base):
+    __tablename__ = "rpg_guild_settings"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    channel_id = Column(BigInteger, nullable=True)
+
+
 class AlchemyPlayer(Base):
     __tablename__ = "alchemy_players"
     __table_args__ = (

@@ -14,6 +14,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         )
         self.cog = RpgCommands(self.bot)
         self.cog.storage = SimpleNamespace(
+            get_channel=AsyncMock(return_value=None),
             get=AsyncMock(side_effect=lambda *_: self.player),
             create=AsyncMock(side_effect=self.create_player),
             mutate=AsyncMock(side_effect=lambda guild, user, action: action(self.player)),
@@ -29,6 +30,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
     def interaction(self, user_id=20):
         return SimpleNamespace(
             id=1, guild_id=10, author=SimpleNamespace(id=user_id), bot=self.bot,
+            channel_id=30,
             response=SimpleNamespace(defer=AsyncMock(), send_modal=AsyncMock(), send_message=AsyncMock()),
             channel=SimpleNamespace(id=30, send=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()),
             send=AsyncMock(), edit_original_response=AsyncMock(),
@@ -102,6 +104,21 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await home.interaction_check(stranger))
         stranger.response.send_message.assert_awaited_once()
         self.cog.storage.mutate.assert_not_awaited()
+
+    async def test_open_dashboard_and_creation_form_respect_channel_change(self):
+        command = self.interaction()
+        await RpgCommands.rpg_profile.callback(self.cog, command)
+        view = command.send.await_args.kwargs["view"]
+        click = await self.click(view, "Создать героя")
+        modal = click.response.send_modal.await_args.args[0]
+        self.cog.storage.get_channel.return_value = 40
+
+        self.assertFalse(await view.interaction_check(click))
+        submit = self.interaction()
+        submit.values = {"name": "Мира", "role": ["scout"]}
+        await modal.callback(submit)
+        self.assertIn("<#40>", submit.response.send_message.await_args.args[0])
+        self.cog.storage.create.assert_not_awaited()
 
     async def test_talent_dashboard_shows_unlocked_effects_and_future_levels(self):
         home = await self.create_from_profile()

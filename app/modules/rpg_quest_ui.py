@@ -9,6 +9,7 @@ import disnake
 from disnake.ext import tasks
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
+from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import RpgError
 from app.modules.rpg_quest_game import apply_action, describe, new_quest, spell_choices
 from app.modules.rpg_quest_storage import RpgQuestStorage
@@ -242,6 +243,8 @@ class QuestController:
                 return
             if len(click.values) != 1 or click.values[0] not in offered:
                 await click.response.send_message("Выберите умение и цель из списка.", ephemeral=True)
+                return
+            if not await allow_component(click, self.players):
                 return
             if not await defer_interaction(click, self.bot.logger, "выбора умения в RPG-квесте", with_message=False):
                 return

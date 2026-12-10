@@ -3,14 +3,77 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import disnake
+from disnake.ext import commands
+
 from app.modules.cogs.help_commands import COMMANDS_INFO, Help
 from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.interaction_response import acknowledge_slash_command
+from app.modules.rpg_channel import RpgChannelRestricted
 from app.modules.rpg_game import CHEST_BATCH_LIMIT, CHEST_TYPES, DIFFICULTIES, ROLES, new_player
 from app.modules.rpg_trade import MAX_TRADE_PRICE
 
 
 class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_sets_checks_and_resets_rpg_channel(self):
+        cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
+        cog.storage = SimpleNamespace(get_channel=AsyncMock(return_value=200), set_channel=AsyncMock())
+        inter = SimpleNamespace(id=1, guild_id=10, channel_id=100, bot=SimpleNamespace(), send=AsyncMock())
+        admin = RpgCommands.rpg_admin
+        self.assertTrue(admin.default_member_permissions.administrator)
+        self.assertTrue(COMMANDS_INFO["rpg_admin"]["admin_only"])
+
+        inter.guild = SimpleNamespace(id=10)
+        inter.author = Mock(spec=disnake.Member, guild_permissions=disnake.Permissions(manage_guild=True))
+        with self.assertRaises(commands.MissingPermissions):
+            await disnake.utils.maybe_coroutine(admin.checks[0], inter)
+        inter.author.guild_permissions = disnake.Permissions(administrator=True)
+        self.assertTrue(await disnake.utils.maybe_coroutine(admin.checks[0], inter))
+
+        channel = SimpleNamespace(id=200, mention="<#200>")
+        await admin.callback(cog, inter, channel=channel, reset=False)
+        cog.storage.set_channel.assert_awaited_once_with(10, 200)
+        await admin.callback(cog, inter, channel=None, reset=False)
+        self.assertEqual(inter.send.await_args.args[0], "Игровой канал: <#200>.")
+        self.assertTrue(inter.send.await_args.kwargs["ephemeral"])
+        await admin.callback(cog, inter, channel=None, reset=True)
+        cog.storage.set_channel.assert_awaited_with(10, None)
+
+    async def test_rpg_group_stops_before_subcommand_and_denies_privately(self):
+        bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None), _deferred_interactions={1: True})
+        cog = RpgCommands(bot)
+        cog.storage = SimpleNamespace(get_channel=AsyncMock(return_value=200))
+        inter = SimpleNamespace(id=1, guild_id=10, channel_id=100, bot=bot, edit_original_response=AsyncMock())
+        root = cog.rpg
+        with patch.object(root, "cog", cog), patch.object(root, "prepare", new_callable=AsyncMock), \
+             patch.object(root, "invoke_children", new_callable=AsyncMock) as subcommands, \
+             patch.object(root, "call_after_hooks", new_callable=AsyncMock):
+            with self.assertRaises(RpgChannelRestricted) as error:
+                await root.invoke(inter)
+            subcommands.assert_not_awaited()
+            self.assertTrue(await cog.cog_slash_command_error(inter, error.exception))
+            self.assertIn("<#200>", inter.edit_original_response.await_args.args[0])
+            self.assertNotIn(inter.id, bot._deferred_interactions)
+            inter.channel_id = 200
+            await root.invoke(inter)
+            subcommands.assert_awaited_once_with(inter)
+
+    async def test_existing_battle_button_cannot_play_after_channel_changes(self):
+        cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
+        cog.storage = SimpleNamespace(get_channel=AsyncMock(return_value=200))
+        cog.solo.on_button = AsyncMock()
+        inter = SimpleNamespace(
+            guild_id=10, channel_id=100, data=SimpleNamespace(custom_id="rpgsolo:10:20:abcdef1234567890:wit"),
+            response=SimpleNamespace(send_message=AsyncMock()),
+        )
+        await cog.on_button_click(inter)
+        cog.solo.on_button.assert_not_awaited()
+        self.assertIn("<#200>", inter.response.send_message.await_args.args[0])
+        self.assertTrue(inter.response.send_message.await_args.kwargs["ephemeral"])
+        inter.channel_id = 200
+        await cog.on_button_click(inter)
+        cog.solo.on_button.assert_awaited_once_with(inter)
+
     def test_help_covers_every_executable_rpg_command_and_its_parameters(self):
         executable = {}
         for name, command in RpgCommands.rpg.children.items():
@@ -251,5 +314,5 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await acknowledge_slash_command(bot, interaction, f"rpg {name}")
                 interaction.response.defer.assert_awaited_once_with(
-                    ephemeral=name not in {"group", "leaderboard", "trade"},
+                    ephemeral=True,
                 )

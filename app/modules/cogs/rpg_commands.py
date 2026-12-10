@@ -8,6 +8,7 @@ from app.modules.interaction_response import (
     get_interaction_command_name,
     send_interaction_response,
 )
+from app.modules.rpg_channel import RpgChannelRestricted, allow_component, channel_denial
 from app.modules.rpg_coin_transfer import MAX_COIN_TRANSFER, launch_coin_transfer
 from app.modules.rpg_dashboard import Dashboard, open_dashboard
 from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
@@ -52,7 +53,7 @@ class ClassChangeConfirmation(disnake.ui.View):
 
     async def interaction_check(self, inter: disnake.MessageInteraction) -> bool:
         if inter.author.id == self.author_id and inter.guild_id == self.guild_id:
-            return True
+            return await allow_component(inter, self.storage)
         await inter.response.send_message("Подтверждение доступно только автору команды.", ephemeral=True)
         return False
 
@@ -108,10 +109,12 @@ class RpgCommands(commands.Cog):
 
     @commands.Cog.listener()
     async def on_button_click(self, inter: disnake.MessageInteraction):
-        await self.quest.on_button(inter)
-        await self.expedition.on_button(inter)
-        await self.rest.on_button(inter)
-        await self.solo.on_button(inter)
+        prefix, _, _ = (inter.data.custom_id or "").partition(":")
+        controller = {
+            "rpgq": self.quest, "rpgexp": self.expedition, "rpgrest": self.rest, "rpgsolo": self.solo,
+        }.get(prefix)
+        if controller is not None and inter.guild_id is not None and await allow_component(inter, self.storage):
+            await controller.on_button(inter)
 
     def cog_unload(self):
         self.quest.stop_polling()
@@ -149,7 +152,42 @@ class RpgCommands(commands.Cog):
         contexts=disnake.InteractionContextTypes(guild=True),
     )
     async def rpg(self, inter: disnake.GuildCommandInteraction):
-        pass
+        if denial := await channel_denial(inter, self.storage):
+            raise RpgChannelRestricted(denial)
+
+    async def cog_slash_command_error(self, inter, error):
+        if isinstance(error, RpgChannelRestricted):
+            await self._reply(inter, str(error))
+            return True
+        if isinstance(error, commands.MissingPermissions):
+            await self._reply(inter, "Настроить канал RPG может только администратор сервера.")
+            return True
+        return False
+
+    @commands.slash_command(
+        name="rpg_admin",
+        description="Настроить канал для RPG на сервере",
+        contexts=disnake.InteractionContextTypes(guild=True),
+        default_member_permissions=disnake.Permissions(administrator=True),
+    )
+    @commands.has_guild_permissions(administrator=True)
+    async def rpg_admin(
+        self,
+        inter: disnake.GuildCommandInteraction,
+        channel: disnake.TextChannel | None = commands.Param(default=None, description="Текстовый канал для RPG"),
+        reset: bool = commands.Param(default=False, description="Разрешить RPG во всех каналах сервера"),
+    ):
+        if reset and channel is not None:
+            return await self._reply(inter, "Выберите канал или включите сброс. Используйте один параметр за раз.")
+        if channel is not None:
+            await self.storage.set_channel(inter.guild_id, channel.id)
+            return await self._reply(inter, f"RPG доступна в {channel.mention}.")
+        if reset:
+            await self.storage.set_channel(inter.guild_id, None)
+            return await self._reply(inter, "RPG снова доступна во всех каналах сервера.")
+        selected = await self.storage.get_channel(inter.guild_id)
+        status = f"Игровой канал: <#{selected}>." if selected is not None else "RPG доступна во всех каналах сервера."
+        await self._reply(inter, status)
 
     @rpg.sub_command(name="tutorial", description="Пройти обучение по RPG")
     async def rpg_tutorial(self, inter: disnake.GuildCommandInteraction):

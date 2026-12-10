@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
-from app.modules.alchemy_connect import RpgPlayer
+from app.modules.alchemy_connect import RpgGuildSettings, RpgPlayer
 from app.modules.rpg_coin_transfer import transfer_coins
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
 from app.modules.rpg_game import RpgError, act, new_player, set_loot_filter
@@ -22,6 +22,7 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         # Проверяем сохранение и откат на отдельной БД без драйвера aiosqlite.
         self.engine = create_engine("sqlite:///:memory:")
         RpgPlayer.__table__.create(self.engine)
+        RpgGuildSettings.__table__.create(self.engine)
         self.session = sessionmaker(self.engine)
         self.storage = RpgStorage(SimpleNamespace(session_factory=self._session))
         self.addCleanup(self.engine.dispose)
@@ -60,6 +61,18 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.storage.create(3, 2, {"coins": 2}))
         self.assertEqual(await self.storage.get(1, 2), {"coins": 1})
         self.assertEqual(await self.storage.get(3, 2), {"coins": 2})
+
+    async def test_rpg_channel_saved_replaced_and_reset_per_guild(self):
+        self.assertIsNone(await self.storage.get_channel(1))
+        await self.storage.set_channel(1, 200)
+        await self.storage.set_channel(2, 300)
+        reopened = RpgStorage(SimpleNamespace(session_factory=self._session))
+        self.assertEqual(await reopened.get_channel(1), 200)
+        await reopened.set_channel(1, 201)
+        self.assertEqual(await self.storage.get_channel(1), 201)
+        await reopened.set_channel(1, None)
+        self.assertIsNone(await self.storage.get_channel(1))
+        self.assertEqual(await self.storage.get_channel(2), 300)
 
     async def test_solo_enemy_and_hero_persist_between_turns(self):
         rng = SimpleNamespace(choice=lambda routes: routes[2], randint=lambda *_: 8)

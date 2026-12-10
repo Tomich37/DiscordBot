@@ -6,6 +6,7 @@ from random import choice
 import disnake
 
 from app.modules.interaction_response import send_interaction_response
+from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import PARTY_COOLDOWN_SECONDS, RpgError, award, ensure_no_solo_journey, ensure_rest_finished, hurt
 
 
@@ -73,6 +74,9 @@ class PartyView(disnake.ui.View):
         self.lock = asyncio.Lock()
         self.message = None
         self.closed = False
+
+    async def interaction_check(self, inter):
+        return await allow_component(inter, self.storage)
 
     def describe(self):
         title, vital_route = self.situation

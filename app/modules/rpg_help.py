@@ -14,6 +14,16 @@ def _entry(command, summary, *details, params=(), example=None, group=False):
     }
 
 
+RPG_ADMIN_HELP = {
+    **_entry("admin", "Настраивает игровой канал RPG на сервере.",
+        "Выберите текстовый канал. Команды и игровые кнопки RPG будут работать в нём. Без параметров бот покажет текущую настройку.",
+        params=(("channel", "Текстовый канал для RPG."), ("reset", "Разрешить RPG во всех каналах сервера.")),
+        example="/rpg_admin channel:#rpg"),
+    "title": "/rpg_admin",
+    "admin_only": True,
+}
+
+
 RPG_HELP = {
     "rpg tutorial": _entry("tutorial", "Открывает пошаговое обучение.",
         "Листайте разделы кнопками. Начать можно до создания персонажа."),

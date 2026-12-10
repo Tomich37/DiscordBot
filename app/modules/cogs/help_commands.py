@@ -2,7 +2,7 @@
 from disnake.ext import commands
 
 from app.modules.interaction_response import send_interaction_response
-from app.modules.rpg_help import RPG_HELP
+from app.modules.rpg_help import RPG_ADMIN_HELP, RPG_HELP
 
 
 BOT_NAME = "Emiliabot"
@@ -44,6 +44,7 @@ COMMANDS_INFO = {
         "admin_only": False,
     },
     **RPG_HELP,
+    "rpg_admin": RPG_ADMIN_HELP,
     "help": {
         "title": "/help",
         "category": "Справка",

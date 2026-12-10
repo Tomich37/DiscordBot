@@ -6,6 +6,7 @@ import logging
 import disnake
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
+from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import RpgError
 
 
@@ -47,7 +48,7 @@ class CoinTransferView(disnake.ui.View):
 
     async def interaction_check(self, inter: disnake.MessageInteraction) -> bool:
         if (inter.guild_id, inter.author.id) == (self.guild_id, self.sender_id):
-            return True
+            return await allow_component(inter, self.storage)
         await inter.response.send_message("Подтверждение доступно только отправителю.", ephemeral=True)
         return False
 

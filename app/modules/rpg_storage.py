@@ -4,10 +4,10 @@ from collections.abc import Callable, Iterable
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.modules.alchemy_connect import RpgPlayer
+from app.modules.alchemy_connect import RpgGuildSettings, RpgPlayer
 
 if TYPE_CHECKING:
     from app.modules.async_database import AsyncDatabase
@@ -18,6 +18,25 @@ class RpgStorage:
 
     def __init__(self, async_db: AsyncDatabase) -> None:
         self._session = async_db.session_factory
+
+    async def get_channel(self, guild_id: int) -> int | None:
+        async with self._session() as session:
+            settings = await session.get(RpgGuildSettings, guild_id)
+            return settings.channel_id if settings is not None else None
+
+    async def set_channel(self, guild_id: int, channel_id: int | None) -> None:
+        change = update(RpgGuildSettings).where(RpgGuildSettings.guild_id == guild_id).values(channel_id=channel_id)
+        async with self._session() as session, session.begin():
+            if (await session.execute(change)).rowcount:
+                return
+            try:
+                async with session.begin_nested():
+                    session.add(RpgGuildSettings(guild_id=guild_id, channel_id=channel_id))
+                    await session.flush()
+            except IntegrityError:
+                # Другой администратор мог создать настройки этого сервера одновременно.
+                if not (await session.execute(change)).rowcount:
+                    raise
 
     async def create(self, guild_id: int, user_id: int, player: dict) -> bool:
         async with self._session() as session, session.begin():

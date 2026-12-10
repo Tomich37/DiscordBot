@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import disnake
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
+from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import ITEMS, RpgError
 
 
@@ -96,6 +97,9 @@ class TradeView(disnake.ui.View):
         self.closed = False
         if trade.price is not None:
             self.accept.label = "Подтвердить покупку"
+
+    async def interaction_check(self, inter):
+        return await allow_component(inter, self.storage)
 
     def finish(self):
         self.closed = True

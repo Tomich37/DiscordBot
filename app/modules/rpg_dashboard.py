@@ -7,6 +7,7 @@ import disnake
 
 from app.modules import rpg_game
 from app.modules.interaction_response import defer_interaction, send_interaction_response
+from app.modules.rpg_channel import allow_component
 from app.modules.rpg_market import MarketLauncher
 from app.modules.rpg_solo_game import JOURNEY_KEY
 from app.modules.rpg_talents import TREES, known_talents
@@ -218,7 +219,7 @@ class Dashboard(disnake.ui.View):
 
     async def interaction_check(self, inter):
         if (inter.guild_id, inter.author.id) == self.key:
-            return True
+            return await allow_component(inter, self.storage)
         await inter.response.send_message("Этот экран открыт для другого игрока.", ephemeral=True)
         return False
 
@@ -303,6 +304,8 @@ class CreateHero(disnake.ui.Modal):
         dashboard = self.dashboard
         if (inter.guild_id, inter.author.id) != dashboard.key:
             await inter.response.send_message("Эта форма открыта для другого игрока.", ephemeral=True)
+            return
+        if not await allow_component(inter, dashboard.storage):
             return
         if not await defer_interaction(inter, inter.bot.logger, "создания героя RPG", with_message=True, ephemeral=True):
             return

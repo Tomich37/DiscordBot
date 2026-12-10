@@ -43,7 +43,7 @@ class QuestStorageDouble:
 
 class QuestUiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        player_storage = SimpleNamespace(session_factory=None)
+        player_storage = SimpleNamespace(session_factory=None, get_channel=AsyncMock(return_value=None))
         self.message = SimpleNamespace(id=30, edit=AsyncMock())
         self.bot = SimpleNamespace(
             async_db=player_storage,

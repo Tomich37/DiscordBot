@@ -4,6 +4,7 @@ import disnake
 
 from app.modules import rpg_game
 from app.modules.interaction_response import defer_interaction
+from app.modules.rpg_channel import allow_component
 
 
 _NO_CHARACTER = "Сначала создайте персонажа командой `/rpg create`."
@@ -18,7 +19,7 @@ class _PlayerView(disnake.ui.View):
 
     async def interaction_check(self, inter: disnake.MessageInteraction) -> bool:
         if (inter.guild_id, inter.author.id) == (self.guild_id, self.author_id):
-            return True
+            return await allow_component(inter, self.storage)
         await inter.response.send_message("Этот фильтр доступен только владельцу сумки.", ephemeral=True)
         return False
 

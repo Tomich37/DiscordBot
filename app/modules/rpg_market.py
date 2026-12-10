@@ -6,6 +6,7 @@ import time
 import disnake
 
 from app.modules.interaction_response import defer_interaction
+from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import ITEMS, RpgError, _add_item
 
 
@@ -75,7 +76,7 @@ class _PersonalMarketView(disnake.ui.View):
 
     async def interaction_check(self, inter: disnake.MessageInteraction) -> bool:
         if (inter.guild_id, inter.author.id) == (self.guild_id, self.author_id):
-            return True
+            return await allow_component(inter, self.storage)
         await inter.response.send_message("Эта лавка открыта для другого игрока.", ephemeral=True)
         return False
 
