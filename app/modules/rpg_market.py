@@ -1,13 +1,17 @@
-"""Странствующий торговец с ограниченными предложениями для героев."""
+"""Лавка и странствующий торговец для героев."""
 
 import asyncio
 import time
+from collections import Counter
 
 import disnake
 
-from app.modules.interaction_response import defer_interaction
+from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_channel import allow_component
-from app.modules.rpg_game import ITEMS, RpgError, _add_item
+from app.modules.rpg_game import (
+    ATTRIBUTES, ITEMS, SHOP, RpgError, _add_item, act,
+    armor_bonus, equipment_bonus_text, equipment_location, equipment_replaced_slots, item_attributes,
+)
 
 
 ROTATION_SECONDS = 4 * 60 * 60
@@ -81,8 +85,99 @@ class _PersonalMarketView(disnake.ui.View):
         return False
 
 
+def _equipment_comparison(player: dict | None, key: str) -> str:
+    item = ITEMS[key]
+    summary = f"{equipment_location(item)} · {equipment_bonus_text(item)}"
+    if player is None:
+        return summary
+    equipment = player["equipment"]
+    replaced = {slot: equipment[slot] for slot in equipment_replaced_slots(equipment, item) if slot in equipment}
+    bonuses = Counter(item_attributes(item))
+    for previous in replaced.values():
+        bonuses.subtract(item_attributes(ITEMS[previous]))
+    current = "; ".join(
+        f"{ITEMS[previous].name} ({equipment_bonus_text(ITEMS[previous])})" for previous in replaced.values()
+    ) or "пусто"
+    changes = [f"{name} {bonuses[stat]:+d}" for stat, name in ATTRIBUTES.items() if bonuses[stat]]
+    armor_change = armor_bonus({"equipment": {item.slot: key}}) - armor_bonus({"equipment": replaced})
+    if armor_change:
+        changes.insert(0, f"Защита {armor_change:+d}")
+    delta = ", ".join(changes) or "характеристики не изменятся"
+    return f"{summary}\n> Сейчас: {current}\n> Если надеть: {delta}"
+
+
 class MarketLauncher(_PersonalMarketView):
-    @disnake.ui.button(label="Странствующий торговец", style=disnake.ButtonStyle.secondary)
+    def __init__(self, storage, guild_id: int, author_id: int, player: dict | None, selected: str | None = None):
+        super().__init__(storage, guild_id, author_id)
+        self.lock = asyncio.Lock()
+        self.selected = selected
+        options = []
+        for key in SHOP:
+            item = ITEMS[key]
+            hint = _equipment_comparison(None, key) if item.slot else f"Расходник · лечит до {item.heal} здоровья"
+            options.append(disnake.SelectOption(
+                label=f"{item.name} · {item.value} мон.", value=key, default=key == selected, description=hint,
+            ))
+        picker = disnake.ui.StringSelect(placeholder="Выберите товар", row=0, disabled=player is None, options=options)
+        picker.callback = self._select_product
+        self.add_item(picker)
+        if selected is not None and player is not None:
+            item = ITEMS[selected]
+            button = disnake.ui.Button(
+                label=f"Купить: {item.name} · {item.value} мон.",
+                style=disnake.ButtonStyle.primary,
+                row=1,
+            )
+            button.callback = self._purchase
+            self.add_item(button)
+
+    def description(self, player: dict | None, notice: str | None = None) -> str:
+        status = _NO_CHARACTER if player is None else f"Монеты: **{player['coins']}**."
+        lines = ["**Лавка**", status]
+        if notice:
+            lines.extend(("", notice))
+        for key in SHOP:
+            item = ITEMS[key]
+            lines.extend(("", f"**{item.name}** · {item.value} мон."))
+            if item.slot:
+                lines.append(_equipment_comparison(player, key))
+            else:
+                lines.append(f"Расходник · восстанавливает до {item.heal} здоровья.")
+        return "\n".join(lines)
+
+    async def _refresh(self, inter, selected, notice=None):
+        player = await self.storage.get(self.guild_id, self.author_id)
+        view = MarketLauncher(self.storage, self.guild_id, self.author_id, player, selected)
+        await inter.edit_original_response(content=view.description(player, notice), view=view)
+
+    async def _select_product(self, inter: disnake.MessageInteraction) -> None:
+        values = inter.values or []
+        if len(values) != 1 or values[0] not in SHOP:
+            await inter.response.send_message("Выберите товар из списка.", ephemeral=True)
+            return
+        if await defer_interaction(inter, inter.bot.logger, "выбора товара в лавке RPG", with_message=False):
+            async with self.lock:
+                if not self.is_finished():
+                    self.stop()
+                    await self._refresh(inter, values[0])
+
+    async def _purchase(self, inter: disnake.MessageInteraction) -> None:
+        if not await defer_interaction(inter, inter.bot.logger, "покупки в лавке RPG", with_message=False):
+            return
+        async with self.lock:
+            if self.is_finished():
+                return
+            try:
+                result = await self.storage.mutate(
+                    self.guild_id, self.author_id, lambda player: act(player, "buy", self.selected),
+                )
+            except RpgError as error:
+                result = str(error)
+            # Закрываем подтверждение до повторного запроса баланса, чтобы старый клик не купил товар дважды.
+            self.stop()
+            await self._refresh(inter, self.selected, result)
+
+    @disnake.ui.button(label="Странствующий торговец", style=disnake.ButtonStyle.secondary, row=1)
     async def show_market(self, button: disnake.ui.Button, inter: disnake.MessageInteraction) -> None:
         if not await defer_interaction(
             inter, inter.bot.logger, "открытия странствующего торговца", with_message=True, ephemeral=True
@@ -95,6 +190,12 @@ class MarketLauncher(_PersonalMarketView):
         rotation = market_rotation(time.time())
         view = MarketView(self.storage, self.guild_id, self.author_id, rotation, purchased_goods(player, rotation))
         await inter.edit_original_response(content=view.description(), view=view)
+
+
+async def open_shop(inter, storage) -> None:
+    player = await storage.get(inter.guild_id, inter.author.id)
+    view = MarketLauncher(storage, inter.guild_id, inter.author.id, player)
+    await send_interaction_response(inter, view.description(player), view=view, ephemeral=True)
 
 
 class MarketView(_PersonalMarketView):

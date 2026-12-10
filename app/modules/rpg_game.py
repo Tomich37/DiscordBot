@@ -643,14 +643,8 @@ def _equip(player: dict, key: str) -> str:
     item = ITEMS[key]
     _remove_item(player, key)
     equipment = player["equipment"]
-    occupied_slots = [item.slot]
-    if item.two_handed:
-        occupied_slots.append("offhand")
-    elif item.slot == "offhand" and _has_two_handed_weapon(equipment):
-        occupied_slots.append("weapon")
-
     returned = []
-    for slot in occupied_slots:
+    for slot in equipment_replaced_slots(equipment, item):
         previous = equipment.pop(slot, None)
         if previous is not None:
             _add_item(player, previous)
@@ -661,6 +655,14 @@ def _equip(player: dict, key: str) -> str:
     if returned:
         message += f" Возвращено в сумку: {', '.join(returned)}."
     return message
+
+
+def equipment_replaced_slots(equipment: dict[str, str], item: Item) -> tuple[str, ...]:
+    if item.two_handed:
+        return item.slot, "offhand"
+    if item.slot == "offhand" and _has_two_handed_weapon(equipment):
+        return item.slot, "weapon"
+    return (item.slot,)
 
 
 def _has_two_handed_weapon(equipment: dict[str, str]) -> bool:
@@ -818,14 +820,6 @@ def recipes(player: dict | None = None) -> str:
         lines.extend(("", "**Открытие рецептов через `/rpg craft`**", *locked))
     lines.extend(("", "Соляной оберег и походный бальзам применяются на панели боя в `/rpg quest`."))
     return "\n".join(lines)
-
-
-def shop() -> str:
-    """Показывает ассортимент и цены."""
-    return "\n".join(
-        f"• {label} · {equipment_bonus_text(ITEMS[key])}" if ITEMS[key].slot else f"• {label}"
-        for key, label in choices("buy").items()
-    )
 
 
 ITEM_ACTIONS = {

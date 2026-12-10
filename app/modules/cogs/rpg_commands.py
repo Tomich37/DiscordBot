@@ -15,7 +15,7 @@ from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
 from app.modules.rpg_expedition_ui import ExpeditionController
 from app.modules.rpg_help import TUTORIAL_PAGES
 from app.modules.rpg_loot_filter_ui import LootFilterLauncher
-from app.modules.rpg_market import MarketLauncher
+from app.modules.rpg_market import open_shop
 from app.modules.rpg_party import launch_party
 from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_quest_ui import QuestController
@@ -357,10 +357,9 @@ class RpgCommands(commands.Cog):
         player = await self._get_player(inter)
         await self._reply(inter, rpg_game.recipes(player))
 
-    @rpg.sub_command(name="shop", description="Посмотреть товары и цены")
+    @rpg.sub_command(name="shop", description="Открыть лавку и выбрать товар")
     async def rpg_shop(self, inter: disnake.GuildCommandInteraction):
-        view = MarketLauncher(self.storage, inter.guild_id, inter.author.id)
-        await send_interaction_response(inter, rpg_game.shop(), view=view, ephemeral=True)
+        await open_shop(inter, self.storage)
 
     @rpg.sub_command(name="buy", description="Купить предмет в лавке")
     async def rpg_buy(

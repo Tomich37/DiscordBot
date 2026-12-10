@@ -105,6 +105,19 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         stranger.response.send_message.assert_awaited_once()
         self.cog.storage.mutate.assert_not_awaited()
 
+    async def test_profile_shop_opens_product_list_in_private_reply(self):
+        home = await self.create_from_profile()
+        more = (await self.click(home, "Ещё")).edit_original_response.await_args.kwargs["view"]
+        interaction = await self.click(more, "Лавка")
+        interaction.response.defer.assert_awaited_once_with(with_message=True, ephemeral=True)
+        shop = interaction.edit_original_response.await_args
+        self.assertIn("Монеты: **14**", shop.args[0])
+        self.assertIn("**Штормовой плащ** · 28 мон.\nКорпус · Защита +2, Выносливость +3", shop.args[0])
+        self.assertIn("Сейчас: пусто\n> Если надеть: Защита +2, Выносливость +3", shop.args[0])
+        picker = next(item for item in shop.kwargs["view"].children if getattr(item, "placeholder", None) == "Выберите товар")
+        self.assertIn("Полевая мазь · 8 мон.", {option.label for option in picker.options})
+        self.assertNotIn(interaction.id, self.bot._deferred_interactions)
+
     async def test_open_dashboard_and_creation_form_respect_channel_change(self):
         command = self.interaction()
         await RpgCommands.rpg_profile.callback(self.cog, command)

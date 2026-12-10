@@ -8,7 +8,7 @@ import disnake
 from app.modules import rpg_game
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_channel import allow_component
-from app.modules.rpg_market import MarketLauncher
+from app.modules.rpg_market import open_shop
 from app.modules.rpg_solo_game import JOURNEY_KEY
 from app.modules.rpg_talents import TREES, known_talents
 
@@ -268,10 +268,6 @@ class Dashboard(disnake.ui.View):
         ):
             return
         if new_message:
-            if action == "shop":
-                view = MarketLauncher(self.storage, *self.key)
-                await inter.edit_original_response(content=rpg_game.shop(), view=view)
-                return
             # Контроллеры отвечают через общий помощник и редактируют личный отложенный ответ.
             inter.bot._deferred_interactions[inter.id] = True
             try:
@@ -281,6 +277,8 @@ class Dashboard(disnake.ui.View):
                     await self.expedition.open(inter)
                 elif action == "quest":
                     await self.quest.open(inter, start_new=True)
+                elif action == "shop":
+                    await open_shop(inter, self.storage)
                 else:
                     await self.rest.open(inter)
             finally:
