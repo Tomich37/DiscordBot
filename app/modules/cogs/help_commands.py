@@ -38,7 +38,7 @@ COMMANDS_INFO = {
         "short": "Приключения по архипелагу, развитие персонажа и групповые вылазки.",
         "params": [],
         "details": [
-            "Откройте `/rpg tutorial`, чтобы пройти обучение с примерами.",
+            "Откройте `/rpg profile`, чтобы создать героя, отправиться в поход или собрать отряд.",
             "Введите `rpg` в параметр `command` команды `/help_command`, чтобы найти справку по конкретному действию.",
         ],
         "admin_only": False,
@@ -588,18 +588,23 @@ class Help(commands.Cog):
 
     @staticmethod
     def _get_ordered_commands() -> list[tuple[str, dict]]:
+        # В общей справке оставляем один вход в игру. Остальные команды доступны в /help_command.
+        summary = [
+            (key, info) for key, info in COMMANDS_INFO.items()
+            if info["category"] != "РПГ" or key == "rpg profile"
+        ]
         ordered_commands = []
         for category in CATEGORY_ORDER:
             ordered_commands.extend(
                 (command_key, info)
-                for command_key, info in COMMANDS_INFO.items()
+                for command_key, info in summary
                 if info["category"] == category
             )
 
         ordered_keys = {command_key for command_key, _ in ordered_commands}
         ordered_commands.extend(
             (command_key, info)
-            for command_key, info in COMMANDS_INFO.items()
+            for command_key, info in summary
             if command_key not in ordered_keys
         )
         return ordered_commands

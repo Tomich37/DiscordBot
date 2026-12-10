@@ -40,19 +40,26 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("10 минут", next(field.value for field in embed.fields if field.name == "Подробности"))
         self.assertEqual(next(field.value for field in embed.fields if field.name == "Пример"), "`/rpg companion send`")
 
+    def test_general_help_points_rpg_players_to_one_command(self):
+        pages = Help(None, None)._build_help_pages()
+        rpg_sections = [field.value for page in pages for field in page.fields if field.name == "РПГ"]
+        self.assertEqual(len(rpg_sections), 1)
+        self.assertIn("/rpg profile", rpg_sections[0])
+        self.assertNotIn("/rpg adventure", rpg_sections[0])
+
     async def test_tutorial_is_available_without_character_and_pages_forward(self):
         cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
         interaction = SimpleNamespace(id=1, author=SimpleNamespace(id=2), bot=SimpleNamespace(), send=AsyncMock())
         await RpgCommands.rpg_tutorial.callback(cog, interaction)
         reply = interaction.send.await_args.kwargs
         self.assertTrue(reply["ephemeral"])
-        self.assertIn("/rpg create", reply["embed"].description)
+        self.assertIn("/rpg profile", reply["embed"].description)
         view = reply["view"]
         with self.subTest("Первая страница"):
             self.assertTrue(view.previous_page.disabled)
         click = SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
         await view.next_page.callback(click)
-        self.assertIn("/rpg adventure", click.response.edit_message.await_args.kwargs["embed"].description)
+        self.assertIn("выберите", click.response.edit_message.await_args.kwargs["embed"].description)
         self.assertFalse(view.previous_page.disabled)
         view.stop()
 

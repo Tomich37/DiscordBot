@@ -791,11 +791,18 @@ def act(
     raise RpgError("Такое игровое действие недоступно.")
 
 
-def profile(player: dict, *, now: float | None = None) -> str:
-    now = time.time() if now is None else now
+def health_status(player: dict, now: float) -> tuple[int, bool]:
+    """Показывает здоровье с учётом уже завершившегося привала."""
     rest = player.get("rest")
     rest_finished = rest is not None and now >= rest["ends_at"]
     hp = min(player["max_hp"], player["hp"] + rest["recovery"]) if rest_finished else player["hp"]
+    return hp, rest_finished
+
+
+def profile(player: dict, *, now: float | None = None) -> str:
+    now = time.time() if now is None else now
+    hp, rest_finished = health_status(player, now)
+    rest = player.get("rest")
     stats = " · ".join(f"{label} +{approach_bonus(player, key)}" for key, label in APPROACHES.items())
     result = (
         f"**{player['name']}** — {ROLES[player['role']]}\n"

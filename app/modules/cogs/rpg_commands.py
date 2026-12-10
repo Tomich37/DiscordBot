@@ -9,6 +9,7 @@ from app.modules.interaction_response import (
     send_interaction_response,
 )
 from app.modules.rpg_coin_transfer import MAX_COIN_TRANSFER, launch_coin_transfer
+from app.modules.rpg_dashboard import open_dashboard
 from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
 from app.modules.rpg_expedition_ui import ExpeditionController
 from app.modules.rpg_help import TUTORIAL_PAGES
@@ -170,14 +171,13 @@ class RpgCommands(commands.Cog):
             return
         await self._reply(
             inter,
-            f"Персонаж создан! Откройте `/rpg tutorial` для обучения или отправляйтесь в `/rpg adventure`.\n\n"
+            f"Персонаж создан! Откройте `/rpg profile` и нажмите «В поход».\n\n"
             f"{rpg_game.profile(player)}",
         )
 
-    @rpg.sub_command(name="profile", description="Показать характеристики персонажа")
+    @rpg.sub_command(name="profile", description="Открыть главное меню RPG")
     async def rpg_profile(self, inter: disnake.GuildCommandInteraction):
-        player = await self._get_player(inter)
-        await self._reply(inter, _NO_CHARACTER if player is None else rpg_game.profile(player))
+        await open_dashboard(inter, self.storage, self.expedition, self.quest, self.rest)
 
     @rpg.sub_command(name="inventory", description="Показать сумку и экипировку")
     async def rpg_inventory(self, inter: disnake.GuildCommandInteraction):
