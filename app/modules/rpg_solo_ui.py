@@ -2,28 +2,57 @@
 
 import asyncio
 import re
+from pathlib import Path
 from weakref import WeakValueDictionary
 
 import disnake
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_game import APPROACHES, RpgError
-from app.modules.rpg_solo_game import CHECKS, JOURNEY_KEY, journey_action, journey_actions, journey_panel, open_journey
+from app.modules.rpg_solo_game import CHECKS, ENEMIES, JOURNEY_KEY, journey_action, journey_actions, journey_panel, open_journey
 
 
 _BUTTON = re.compile(r"rpgsolo:(\d{1,20}):(\d{1,20}):([a-f0-9]{16}):([a-z]+)")
 _EXTRA_LABELS = {"guard": "Прикрыться", "dodge": "Уклониться", "breathe": "Перевести дух", "retreat": "Отступить"}
 _NO_MENTIONS = disnake.AllowedMentions.none()
 _NO_CHARACTER = "Сначала создайте героя через /rpg profile."
+_MONSTER_ART = Path(__file__).resolve().parents[1] / "assets" / "rpg" / "monsters"
 
 
-def build_solo_panel(guild_id: int, user_id: int, player: dict | None, notice: str) -> dict:
+def _art_payload(enemy_key: str | None, attachments) -> dict:
+    payload = {"embed": None}
+    if attachments is not None:
+        payload["attachments"] = []
+    if enemy_key not in ENEMIES:
+        return payload
+
+    filename = f"{enemy_key}.png"
+    if attachments is not None and any(item.filename == filename for item in attachments):
+        # Оставляем вложение текущего врага, чтобы Discord не загружал PNG заново каждый раунд.
+        payload.pop("attachments")
+    else:
+        try:
+            payload["file"] = disnake.File(_MONSTER_ART / filename, filename=filename)
+        except OSError:
+            return payload
+
+    embed = disnake.Embed(color=0x508EAD)
+    embed.set_image(url=f"attachment://{filename}")
+    payload["embed"] = embed
+    return payload
+
+
+def build_solo_panel(guild_id: int, user_id: int, player: dict | None, notice: str, *, attachments=None) -> dict:
     state = player.get(JOURNEY_KEY) if player else None
     content = notice
     components = []
+    enemy_key = None
     if state:
         content = f"{notice}\n\n{journey_panel(player)}"
-        checking = state["route"][state["stage"]] in CHECKS
+        step = state["route"][state["stage"]]
+        checking = step in CHECKS
+        if not checking:
+            enemy_key = step
         prefix = f"rpgsolo:{guild_id}:{user_id}:{state['token']}:"
         available = journey_actions(state)
         components = [
@@ -48,7 +77,10 @@ def build_solo_panel(guild_id: int, user_id: int, player: dict | None, notice: s
                 )
             ),
         ]
-    return {"content": content, "components": components, "allowed_mentions": _NO_MENTIONS}
+    return {
+        "content": content, "components": components, "allowed_mentions": _NO_MENTIONS,
+        **_art_payload(enemy_key, attachments),
+    }
 
 
 class SoloController:
@@ -68,7 +100,11 @@ class SoloController:
         key = (inter.guild_id, inter.author.id)
         async with self._lock_for(key):
             payload = await self._payload(key, lambda player: open_journey(player, difficulty))
-            await send_interaction_response(inter, **payload, ephemeral=True)
+            try:
+                await send_interaction_response(inter, **payload, ephemeral=True)
+            finally:
+                if file := payload.get("file"):
+                    file.close()
 
     async def on_button(self, inter):
         match = _BUTTON.fullmatch(inter.data.custom_id or "")
@@ -82,14 +118,19 @@ class SoloController:
         if not await defer_interaction(inter, self.bot.logger, "хода в одиночном походе", with_message=False):
             return
         async with self._lock_for(key):
-            payload = await self._payload(key, lambda player: journey_action(player, action, token))
+            attachments = getattr(getattr(inter, "message", None), "attachments", ())
+            payload = await self._payload(key, lambda player: journey_action(player, action, token), attachments=attachments)
             if payload.get("components") == []:
                 # Просроченный клик после победы не должен убирать уже показанный итог.
                 await inter.followup.send(payload["content"], ephemeral=True)
             else:
-                await inter.edit_original_response(**payload)
+                try:
+                    await inter.edit_original_response(**payload)
+                finally:
+                    if file := payload.get("file"):
+                        file.close()
 
-    async def _payload(self, key, operation):
+    async def _payload(self, key, operation, *, attachments=None):
         player_state = None
         finished = False
 
@@ -108,5 +149,8 @@ class SoloController:
             player_state = await self.storage.get(*key)
         if finished and self.dashboard_factory:
             view = self.dashboard_factory(*key, player_state, notice)
-            return {"content": view.text, "view": view, "allowed_mentions": _NO_MENTIONS}
-        return build_solo_panel(*key, player_state, notice or _NO_CHARACTER)
+            return {
+                "content": view.text, "view": view, "allowed_mentions": _NO_MENTIONS,
+                **_art_payload(None, attachments),
+            }
+        return build_solo_panel(*key, player_state, notice or _NO_CHARACTER, attachments=attachments)
