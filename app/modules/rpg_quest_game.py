@@ -6,7 +6,6 @@ from uuid import uuid4
 
 from app.modules.rpg_game import (
     COMPANIONS,
-    ITEMS,
     PARTY_COOLDOWN_SECONDS,
     ROLE_APPROACH,
     RpgError,
