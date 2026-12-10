@@ -76,6 +76,7 @@ class Dashboard(disnake.ui.View):
                 "Сначала вы увидите противника или находку, затем выберете действие."
             )
         if page == "pack":
+            self._button("Снаряжение", "gear")
             for key, rarity in _CHESTS:
                 if bag.get(key):
                     self._button(f"Открыть: {rpg_game.ITEMS[key].name}", f"chest:{rarity}", primary=True)
@@ -86,6 +87,8 @@ class Dashboard(disnake.ui.View):
             self._button("К герою", "home")
             hint = "\n\nИз двух светолистов можно сделать полевую мазь." if bag.get("glowleaf", 0) >= 2 else ""
             return rpg_game.inventory(player) + hint
+        if page == "gear":
+            return self._gear_page(player)
         if page == "party":
             self._button("Открыть квест", "quest", primary=True)
             self._button("К герою", "home")
@@ -138,6 +141,55 @@ class Dashboard(disnake.ui.View):
         select.callback = change
         self.add_item(select)
 
+    def _gear_page(self, player):
+        self._button("К сумке", "pack")
+        lines = ["**Снаряжение**", *rpg_game.equipment_lines(player, by_location=True)]
+        if player.get(JOURNEY_KEY):
+            return "\n".join([*lines, "", "Экипировку можно поменять после одиночного похода."])
+        equipped = player["equipment"].copy()
+        wear = []
+        for key in rpg_game.action_choices(player, "equip"):
+            item = rpg_game.ITEMS[key]
+            location = rpg_game.equipment_location(item)
+            bonus = rpg_game.APPROACHES[item.approach] if item.approach else "Защита"
+            wear.append(disnake.SelectOption(
+                label=item.name, value=key, description=f"{location} · {bonus} +{item.power}",
+            ))
+        remove = [
+            disnake.SelectOption(
+                label=rpg_game.ITEMS[key].name, value=slot,
+                description=rpg_game.equipment_location(rpg_game.ITEMS[key]),
+            )
+            for slot, key in equipped.items()
+        ]
+        if wear:
+            self._gear_picker("Надеть из сумки", "equip", wear, equipped, row=1)
+        if remove:
+            self._gear_picker("Снять с героя", "unequip", remove, equipped, row=2)
+        if not wear and not remove:
+            lines.extend(("", "Здесь появятся варианты, когда найдёте оружие или защиту."))
+        return "\n".join(lines)
+
+    def _gear_picker(self, placeholder, action, options, equipped, *, row):
+        select = disnake.ui.StringSelect(placeholder=placeholder, options=options, row=row)
+        allowed = {option.value for option in options}
+
+        async def change(inter):
+            values = inter.values or []
+            if len(values) != 1 or values[0] not in allowed:
+                await inter.response.send_message("Выберите предмет из списка.", ephemeral=True)
+                return
+
+            def change_equipment(player):
+                if player["equipment"] != equipped:
+                    raise rpg_game.RpgError("Экипировка уже изменилась. Выберите предмет в обновлённом списке.")
+                return rpg_game.act(player, action, values[0])
+
+            await self._handle(inter, "gear", operation=change_equipment)
+
+        select.callback = change
+        self.add_item(select)
+
     def _next(self, player, page, notice=None, difficulty=None):
         return Dashboard(
             self.storage, self.expedition, self.quest, self.rest, self.solo, *self.key,
@@ -150,7 +202,7 @@ class Dashboard(disnake.ui.View):
         await inter.response.send_message("Этот экран открыт для другого игрока.", ephemeral=True)
         return False
 
-    async def _handle(self, inter, action):
+    async def _handle(self, inter, action, *, operation=None):
         if self.is_finished():
             return
         if action == "create":
@@ -187,7 +239,9 @@ class Dashboard(disnake.ui.View):
             if self.is_finished():
                 return
             page, notice, difficulty = action, None, None
-            if action.startswith("difficulty:"):
+            if operation is not None:
+                notice = await self._play(operation)
+            elif action.startswith("difficulty:"):
                 page, difficulty = "journey", action.split(":", 1)[1]
             elif action == "craft":
                 page, notice = "pack", await self._play(lambda player: rpg_game.act(player, "craft", "salve"))

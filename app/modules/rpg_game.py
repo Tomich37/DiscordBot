@@ -18,6 +18,7 @@ BASE_HEALTH = {"guardian": 32, "scout": 26, "mystic": 26}
 APPROACHES = {"force": "Сила", "wit": "Смекалка", "ward": "Оберег"}
 LOCATIONS = {"shore": "Соляной берег", "grove": "Светлая роща", "ruins": "Руины маяка"}
 SLOTS = {"weapon": "Оружие", "offhand": "Щит", "armor": "Защита", "charm": "Талисман"}
+EQUIPMENT_LOCATIONS = {"weapon": "Основная рука", "offhand": "Вторая рука", "armor": "Корпус", "charm": "Пояс"}
 ROLE_APPROACH = {"guardian": "force", "scout": "wit", "mystic": "ward"}
 ABILITIES = {
     "guardian": ("Каменная стойка", "+2 к проверке и −4 к входящему урону при неудаче"),
@@ -829,18 +830,28 @@ def profile(player: dict, *, now: float | None = None) -> str:
     return f"{result}\n{_rest_progress(player, rest, now)}"
 
 
-def inventory(player: dict) -> str:
-    bag = "\n".join(
-        f"• {ITEMS[key].name} ×{count} (`{key}`)"
-        for key, count in sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name)
-    )
+def equipment_location(item: Item) -> str:
+    return "Обе руки" if item.two_handed else EQUIPMENT_LOCATIONS[item.slot]
+
+
+def equipment_lines(player: dict, *, by_location: bool = False) -> list[str]:
     equipment = player["equipment"]
     equipped = []
-    for slot, label in SLOTS.items():
+    labels = EQUIPMENT_LOCATIONS if by_location else SLOTS
+    for slot, label in labels.items():
         if slot == "offhand" and _has_two_handed_weapon(equipment):
             name = "занято двуручным оружием"
         else:
             key = equipment.get(slot)
             name = ITEMS[key].name if key is not None else "пусто"
         equipped.append(f"• {label} — {name}")
-    return f"**Сумка**\n{bag or 'В сумке пусто.'}\n\n**Экипировка**\n" + "\n".join(equipped)
+    return equipped
+
+
+def inventory(player: dict) -> str:
+    bag = []
+    for key, count in sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name):
+        item = ITEMS[key]
+        location = f" · {equipment_location(item)}" if item.slot else ""
+        bag.append(f"• {item.name} ×{count} (`{key}`){location}")
+    return "\n".join(["**Сумка**", *(bag or ["В сумке пусто."]), "", "**Экипировка**", *equipment_lines(player)])

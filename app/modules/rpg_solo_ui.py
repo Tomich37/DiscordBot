@@ -8,7 +8,7 @@ from weakref import WeakValueDictionary
 import disnake
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
-from app.modules.rpg_game import APPROACHES, RpgError
+from app.modules.rpg_game import APPROACHES, DIFFICULTIES, RpgError
 from app.modules.rpg_solo_game import CHECKS, ENEMIES, JOURNEY_KEY, journey_action, journey_actions, journey_panel, open_journey
 
 
@@ -99,7 +99,7 @@ class SoloController:
     async def open(self, inter, difficulty):
         key = (inter.guild_id, inter.author.id)
         async with self._lock_for(key):
-            payload = await self._payload(key, lambda player: open_journey(player, difficulty))
+            payload, _ = await self._payload(key, lambda player: open_journey(player, difficulty))
             try:
                 await send_interaction_response(inter, **payload, ephemeral=True)
             finally:
@@ -119,8 +119,10 @@ class SoloController:
             return
         async with self._lock_for(key):
             attachments = getattr(getattr(inter, "message", None), "attachments", ())
-            payload = await self._payload(key, lambda player: journey_action(player, action, token), attachments=attachments)
-            if payload.get("components") == []:
+            payload, report = await self._payload(
+                key, lambda player: journey_action(player, action, token), attachments=attachments,
+            )
+            if report is None and payload.get("components") == []:
                 # Просроченный клик после победы не должен убирать уже показанный итог.
                 await inter.followup.send(payload["content"], ephemeral=True)
             else:
@@ -129,16 +131,35 @@ class SoloController:
                 finally:
                     if file := payload.get("file"):
                         file.close()
+                    if report is not None:
+                        await self._publish_report(inter, *report)
+
+    async def _publish_report(self, inter, difficulty, notice):
+        channel = inter.channel
+        if channel is None:
+            return
+        journal = "\n".join(f"> {line}" for line in notice.splitlines())
+        try:
+            await channel.send(
+                f"**Итоги похода · {DIFFICULTIES[difficulty]} сложность**\n"
+                f"Путешественник — <@{inter.author.id}>\n"
+                f"{journal}\n\n"
+                "Хочешь отправиться в свой поход? Открой `/rpg profile`.",
+                allowed_mentions=_NO_MENTIONS,
+            )
+        except disnake.HTTPException as error:
+            self.bot.logger.warning("Не удалось опубликовать итог похода в канале %s: %s", channel.id, error)
 
     async def _payload(self, key, operation, *, attachments=None):
         player_state = None
-        finished = False
+        finished_difficulty = None
 
         def mutate(player):
-            nonlocal player_state, finished
-            was_active = bool(player.get(JOURNEY_KEY))
+            nonlocal player_state, finished_difficulty
+            active = player.get(JOURNEY_KEY)
             notice = operation(player)
-            finished = was_active and not player.get(JOURNEY_KEY)
+            if active and not player.get(JOURNEY_KEY):
+                finished_difficulty = active["difficulty"]
             player_state = player
             return notice
 
@@ -147,10 +168,13 @@ class SoloController:
         except RpgError as error:
             notice = str(error)
             player_state = await self.storage.get(*key)
-        if finished and self.dashboard_factory:
+        report = None if finished_difficulty is None else (finished_difficulty, notice)
+        if report is not None and self.dashboard_factory:
             view = self.dashboard_factory(*key, player_state, notice)
-            return {
+            payload = {
                 "content": view.text, "view": view, "allowed_mentions": _NO_MENTIONS,
                 **_art_payload(None, attachments),
             }
-        return build_solo_panel(*key, player_state, notice or _NO_CHARACTER, attachments=attachments)
+        else:
+            payload = build_solo_panel(*key, player_state, notice or _NO_CHARACTER, attachments=attachments)
+        return payload, report
