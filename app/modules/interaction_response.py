@@ -32,6 +32,7 @@ EPHEMERAL_SLASH_COMMANDS = frozenset({
     "alchemy_recipes",
     "balance",
     "rpg ability",
+    "rpg adventure",
     "rpg buy",
     "rpg chest",
     "rpg class",
@@ -109,7 +110,7 @@ async def acknowledge_slash_command(bot, inter, command_name: str) -> None:
     ):
         return
 
-    amount_option = {"rpg adventure": "stake", "rpg trade": "coins"}.get(command_name)
+    amount_option = "coins" if command_name == "rpg trade" else None
     options = getattr(inter, "filled_options", None) if amount_option else None
     ephemeral = command_name in EPHEMERAL_SLASH_COMMANDS or bool(options and amount_option in options)
     logger = getattr(bot, "logger", _LOGGER)

@@ -9,7 +9,7 @@ from app.modules.interaction_response import (
     send_interaction_response,
 )
 from app.modules.rpg_coin_transfer import MAX_COIN_TRANSFER, launch_coin_transfer
-from app.modules.rpg_dashboard import open_dashboard
+from app.modules.rpg_dashboard import Dashboard, open_dashboard
 from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
 from app.modules.rpg_expedition_ui import ExpeditionController
 from app.modules.rpg_help import TUTORIAL_PAGES
@@ -19,6 +19,7 @@ from app.modules.rpg_party import launch_party
 from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_quest_ui import QuestController
 from app.modules.rpg_rest_ui import RestController
+from app.modules.rpg_solo_ui import SoloController
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import MAX_TRADE_PRICE, launch_trade
 
@@ -93,6 +94,13 @@ class RpgCommands(commands.Cog):
         self.quest = QuestController(bot, self.storage)
         self.expedition = ExpeditionController(bot, self.storage)
         self.rest = RestController(bot, self.storage)
+        self.solo = SoloController(bot, self.storage, self._dashboard_after_solo)
+
+    def _dashboard_after_solo(self, guild_id, user_id, player, notice):
+        return Dashboard(
+            self.storage, self.expedition, self.quest, self.rest, self.solo,
+            guild_id, user_id, player, notice=notice,
+        )
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -103,6 +111,7 @@ class RpgCommands(commands.Cog):
         await self.quest.on_button(inter)
         await self.expedition.on_button(inter)
         await self.rest.on_button(inter)
+        await self.solo.on_button(inter)
 
     def cog_unload(self):
         self.quest.stop_polling()
@@ -177,7 +186,7 @@ class RpgCommands(commands.Cog):
 
     @rpg.sub_command(name="profile", description="Открыть главное меню RPG")
     async def rpg_profile(self, inter: disnake.GuildCommandInteraction):
-        await open_dashboard(inter, self.storage, self.expedition, self.quest, self.rest)
+        await open_dashboard(inter, self.storage, self.expedition, self.quest, self.rest, self.solo)
 
     @rpg.sub_command(name="inventory", description="Показать сумку и экипировку")
     async def rpg_inventory(self, inter: disnake.GuildCommandInteraction):
@@ -217,8 +226,9 @@ class RpgCommands(commands.Cog):
     async def rpg_adventure(
         self,
         inter: disnake.GuildCommandInteraction,
-        approach: str = commands.Param(
-            description="Как действовать",
+        approach: str | None = commands.Param(
+            default=None,
+            description="Подход для дуэли. В походе тактика выбирается кнопками",
             choices=_discord_choices(rpg_game.APPROACHES),
         ),
         difficulty: str = commands.Param(
@@ -235,9 +245,12 @@ class RpgCommands(commands.Cog):
             if difficulty != "normal":
                 await self._reply(inter, "У дуэли свои правила. Уберите параметр сложности и оставьте ставку.")
                 return
+            if approach is None:
+                await self._reply(inter, "Для дуэли выберите подход: Сила, Смекалка или Оберег.")
+                return
             await self._action(inter, "duel", approach, stake=stake)
             return
-        await self._action(inter, "adventure", approach, difficulty=difficulty)
+        await self.solo.open(inter, difficulty)
 
     @rpg.sub_command(name="explore", description="Исследовать местность и собрать находки")
     async def rpg_explore(

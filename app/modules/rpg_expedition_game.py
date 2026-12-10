@@ -4,7 +4,7 @@ import math
 import time
 from uuid import uuid4
 
-from app.modules.rpg_game import ITEMS, RpgError, award, credit_loot, ensure_rest_finished
+from app.modules.rpg_game import ITEMS, RpgError, award, credit_loot, ensure_no_solo_journey, ensure_rest_finished
 
 
 DEFAULT_ROUTE = "lowland"
@@ -89,6 +89,7 @@ def _position_name(position: int) -> str:
 
 
 def _open(player: dict, now: float, route: str | None) -> str:
+    ensure_no_solo_journey(player)
     current = player.get("expedition")
     if current:
         if route is not None and route != current.get("route", DEFAULT_ROUTE):

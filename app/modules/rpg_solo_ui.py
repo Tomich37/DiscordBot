@@ -1,0 +1,112 @@
+"""Личная панель одиночного похода и кнопки сохранённого раунда."""
+
+import asyncio
+import re
+from weakref import WeakValueDictionary
+
+import disnake
+
+from app.modules.interaction_response import defer_interaction, send_interaction_response
+from app.modules.rpg_game import APPROACHES, RpgError
+from app.modules.rpg_solo_game import CHECKS, JOURNEY_KEY, journey_action, journey_actions, journey_panel, open_journey
+
+
+_BUTTON = re.compile(r"rpgsolo:(\d{1,20}):(\d{1,20}):([a-f0-9]{16}):([a-z]+)")
+_EXTRA_LABELS = {"guard": "Прикрыться", "dodge": "Уклониться", "breathe": "Перевести дух", "retreat": "Отступить"}
+_NO_MENTIONS = disnake.AllowedMentions.none()
+_NO_CHARACTER = "Сначала создайте героя через /rpg profile."
+
+
+def build_solo_panel(guild_id: int, user_id: int, player: dict | None, notice: str) -> dict:
+    state = player.get(JOURNEY_KEY) if player else None
+    content = notice
+    components = []
+    if state:
+        content = f"{notice}\n\n{journey_panel(player)}"
+        checking = state["route"][state["stage"]] in CHECKS
+        prefix = f"rpgsolo:{guild_id}:{user_id}:{state['token']}:"
+        available = journey_actions(state)
+        components = [
+            disnake.ui.ActionRow(
+                *(
+                    disnake.ui.Button(
+                        label=label if checking else f"Удар: {label}",
+                        style=disnake.ButtonStyle.primary,
+                        custom_id=prefix + key,
+                    )
+                    for key, label in APPROACHES.items()
+                )
+            ),
+            disnake.ui.ActionRow(
+                *(
+                    disnake.ui.Button(
+                        label=_EXTRA_LABELS[key],
+                        style=disnake.ButtonStyle.secondary if key != "retreat" else disnake.ButtonStyle.danger,
+                        custom_id=prefix + key,
+                    )
+                    for key in available if key in _EXTRA_LABELS
+                )
+            ),
+        ]
+    return {"content": content, "components": components, "allowed_mentions": _NO_MENTIONS}
+
+
+class SoloController:
+    def __init__(self, bot, storage, dashboard_factory=None):
+        self.bot = bot
+        self.storage = storage
+        self.dashboard_factory = dashboard_factory
+        self._locks = WeakValueDictionary()
+
+    def _lock_for(self, key):
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
+
+    async def open(self, inter, difficulty):
+        key = (inter.guild_id, inter.author.id)
+        async with self._lock_for(key):
+            payload = await self._payload(key, lambda player: open_journey(player, difficulty))
+            await send_interaction_response(inter, **payload, ephemeral=True)
+
+    async def on_button(self, inter):
+        match = _BUTTON.fullmatch(inter.data.custom_id or "")
+        if match is None:
+            return
+        guild, user, token, action = match.groups()
+        key = (int(guild), int(user))
+        if (inter.guild_id, inter.author.id) != key:
+            await inter.response.send_message("Этот поход открыт для другого игрока.", ephemeral=True)
+            return
+        if not await defer_interaction(inter, self.bot.logger, "хода в одиночном походе", with_message=False):
+            return
+        async with self._lock_for(key):
+            payload = await self._payload(key, lambda player: journey_action(player, action, token))
+            if payload.get("components") == []:
+                # Просроченный клик после победы не должен убирать уже показанный итог.
+                await inter.followup.send(payload["content"], ephemeral=True)
+            else:
+                await inter.edit_original_response(**payload)
+
+    async def _payload(self, key, operation):
+        player_state = None
+        finished = False
+
+        def mutate(player):
+            nonlocal player_state, finished
+            was_active = bool(player.get(JOURNEY_KEY))
+            notice = operation(player)
+            finished = was_active and not player.get(JOURNEY_KEY)
+            player_state = player
+            return notice
+
+        try:
+            notice = await self.storage.mutate(*key, mutate)
+        except RpgError as error:
+            notice = str(error)
+            player_state = await self.storage.get(*key)
+        if finished and self.dashboard_factory:
+            view = self.dashboard_factory(*key, player_state, notice)
+            return {"content": view.text, "view": view, "allowed_mentions": _NO_MENTIONS}
+        return build_solo_panel(*key, player_state, notice or _NO_CHARACTER)

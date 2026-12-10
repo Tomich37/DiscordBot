@@ -137,18 +137,20 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
         transfer.assert_awaited_once()
         self.assertIn("только", interaction.send.await_args.args[0])
 
-    async def test_adventure_stake_routes_to_duel_without_changing_normal_adventure(self):
+    async def test_adventure_stake_routes_to_duel_otherwise_opens_solo_panel(self):
         bot = SimpleNamespace(async_db=SimpleNamespace(session_factory=None))
         cog = RpgCommands(bot)
         interaction = SimpleNamespace(id=1, guild_id=101, bot=bot, send=AsyncMock())
-        with patch.object(cog, "_action", new_callable=AsyncMock) as action:
+        with patch.object(cog, "_action", new_callable=AsyncMock) as action, patch.object(
+            cog.solo, "open", new_callable=AsyncMock
+        ) as open_solo:
             await RpgCommands.rpg_adventure.callback(cog, interaction, "force", "normal", 10)
             action.assert_awaited_once_with(interaction, "duel", "force", stake=10)
             action.reset_mock()
-            await RpgCommands.rpg_adventure.callback(cog, interaction, "force", "hard", None)
-            action.assert_awaited_once_with(interaction, "adventure", "force", difficulty="hard")
+            await RpgCommands.rpg_adventure.callback(cog, interaction, None, "hard", None)
+            open_solo.assert_awaited_once_with(interaction, "hard")
             await RpgCommands.rpg_adventure.callback(cog, interaction, "force", "hard", 10)
-        action.assert_awaited_once()
+        action.assert_not_awaited()
         self.assertIn("Уберите параметр сложности", interaction.send.await_args.args[0])
 
     async def test_recipes_and_craft_suggestions_reflect_players_research(self):
@@ -249,5 +251,5 @@ class RpgCommandTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await acknowledge_slash_command(bot, interaction, f"rpg {name}")
                 interaction.response.defer.assert_awaited_once_with(
-                    ephemeral=name not in {"adventure", "group", "leaderboard", "trade"},
+                    ephemeral=name not in {"group", "leaderboard", "trade"},
                 )

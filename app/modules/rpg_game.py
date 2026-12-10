@@ -132,6 +132,7 @@ CLASS_CHANGE_INTERVAL = 3600
 COMPANION_TRIP = 600
 PARTY_COOLDOWN_SECONDS = 300
 JOURNEY_INTERVAL = 35
+SOLO_JOURNEY_KEY = "solo_journey"
 DUEL_MIN_STAKE = 3
 DUEL_MAX_STAKE = 100
 
@@ -270,6 +271,11 @@ def _ready(player: dict, key: str, now: float) -> None:
 def _health_check(player: dict) -> None:
     if player["hp"] <= 0:
         raise RpgError("Здоровье на нуле. Отдохните или восстановите здоровье припасами.")
+
+
+def ensure_no_solo_journey(player: dict) -> None:
+    if player.get(SOLO_JOURNEY_KEY):
+        raise RpgError("Сначала завершите одиночный поход или отступите через /rpg adventure.")
 
 
 def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, rng) -> str:
@@ -488,6 +494,8 @@ def rest_action(
     now = time.time() if now is None else now
     if action not in {"open", "refresh", "interrupt"}:
         raise RpgError("Такое действие привала недоступно.")
+    if action == "open":
+        ensure_no_solo_journey(player)
     rest = player.get("rest")
     if action != "open" and (
         (expected_id is not None and (rest is None or rest["id"] != expected_id))
@@ -750,6 +758,8 @@ def act(
     rng=random,
 ) -> str:
     """Проверяет параметры и применяет одно игровое действие."""
+    if action in {"adventure", "duel", "explore", "class", "equip", "unequip", "use"}:
+        ensure_no_solo_journey(player)
     if action == "use" and choice in RECIPE_STUDY_COSTS:
         raise RpgError("Этот припас применяется на панели боя в `/rpg quest`.")
     options = choices(action)

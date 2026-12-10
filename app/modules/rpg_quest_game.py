@@ -14,6 +14,7 @@ from app.modules.rpg_game import (
     armor_bonus,
     award,
     credit_loot,
+    ensure_no_solo_journey,
     ensure_rest_finished,
 )
 
@@ -289,6 +290,7 @@ def _lobby_action(state: dict, players: dict[int, dict], actor_id: int, action: 
         if player.get("active_quest_id"):
             raise RpgError(f"<@{user_id}> уже участвует в другом квесте.")
         try:
+            ensure_no_solo_journey(player)
             ensure_rest_finished(player, now)
         except RpgError as error:
             raise RpgError(f"<@{user_id}> · {error}") from error

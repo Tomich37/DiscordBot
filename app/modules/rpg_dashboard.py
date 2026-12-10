@@ -8,6 +8,7 @@ import disnake
 from app.modules import rpg_game
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_market import MarketLauncher
+from app.modules.rpg_solo_game import JOURNEY_KEY
 
 
 _NO_MENTIONS = disnake.AllowedMentions.none()
@@ -25,19 +26,20 @@ _DIFFICULTY_HINTS = {
 _CHESTS = (("cache", "normal"), ("rare_cache", "rare"), ("epic_cache", "epic"))
 
 
-async def open_dashboard(inter, storage, expedition, quest, rest):
+async def open_dashboard(inter, storage, expedition, quest, rest, solo):
     player = await storage.get(inter.guild_id, inter.author.id)
-    view = Dashboard(storage, expedition, quest, rest, inter.guild_id, inter.author.id, player)
+    view = Dashboard(storage, expedition, quest, rest, solo, inter.guild_id, inter.author.id, player)
     await send_interaction_response(inter, view.text, view=view, ephemeral=True, allowed_mentions=_NO_MENTIONS)
 
 
 class Dashboard(disnake.ui.View):
-    def __init__(self, storage, expedition, quest, rest, guild_id, author_id, player, *, page="home", notice=None, difficulty="easy"):
+    def __init__(self, storage, expedition, quest, rest, solo, guild_id, author_id, player, *, page="home", notice=None, difficulty="easy"):
         super().__init__(timeout=300)
         self.storage = storage
         self.expedition = expedition
         self.quest = quest
         self.rest = rest
+        self.solo = solo
         self.key = (guild_id, author_id)
         self.difficulty = difficulty
         self.lock = asyncio.Lock()
@@ -62,15 +64,16 @@ class Dashboard(disnake.ui.View):
 
         bag = player["inventory"]
         if page == "journey":
-            strong_approach = rpg_game.ROLE_APPROACH[player["role"]]
-            for key, label in rpg_game.APPROACHES.items():
-                self._button(label, f"adventure:{key}", primary=key == strong_approach)
+            current = player.get(JOURNEY_KEY)
+            self._button("Продолжить поход" if current else "Начать поход", "solo", primary=True)
             self._button("Карта", "expedition")
             self._button("К герою", "home")
+            if current:
+                return "**В поход**\nУ вас уже есть поход. Откройте его, чтобы сделать следующий ход или отступить."
             self._difficulty_picker()
             return (
                 f"**В поход** · сложность: **{rpg_game.DIFFICULTIES[self.difficulty]}**\n"
-                f"Выберите подход. У вашего класса бонус к подходу «{rpg_game.APPROACHES[strong_approach]}»."
+                "Сначала вы увидите противника или находку, затем выберете действие."
             )
         if page == "pack":
             for key, rarity in _CHESTS:
@@ -137,7 +140,7 @@ class Dashboard(disnake.ui.View):
 
     def _next(self, player, page, notice=None, difficulty=None):
         return Dashboard(
-            self.storage, self.expedition, self.quest, self.rest, *self.key,
+            self.storage, self.expedition, self.quest, self.rest, self.solo, *self.key,
             player, page=page, notice=notice, difficulty=difficulty or self.difficulty,
         )
 
@@ -154,7 +157,7 @@ class Dashboard(disnake.ui.View):
             await inter.response.send_modal(CreateHero(self))
             return
 
-        new_message = action in {"expedition", "quest", "rest", "shop"}
+        new_message = action in {"solo", "expedition", "quest", "rest", "shop"}
         if not await defer_interaction(
             inter, inter.bot.logger, "кнопки главного экрана RPG",
             with_message=new_message, **({"ephemeral": True} if new_message else {}),
@@ -168,7 +171,9 @@ class Dashboard(disnake.ui.View):
             # Контроллеры отвечают через общий помощник и редактируют личный отложенный ответ.
             inter.bot._deferred_interactions[inter.id] = True
             try:
-                if action == "expedition":
+                if action == "solo":
+                    await self.solo.open(inter, self.difficulty)
+                elif action == "expedition":
                     await self.expedition.open(inter)
                 elif action == "quest":
                     await self.quest.open(inter, start_new=True)
@@ -184,12 +189,6 @@ class Dashboard(disnake.ui.View):
             page, notice, difficulty = action, None, None
             if action.startswith("difficulty:"):
                 page, difficulty = "journey", action.split(":", 1)[1]
-            elif action.startswith("adventure:"):
-                page = "home"
-                approach = action.split(":", 1)[1]
-                notice = await self._play(
-                    lambda player: rpg_game.act(player, "adventure", approach, difficulty=self.difficulty)
-                )
             elif action == "craft":
                 page, notice = "pack", await self._play(lambda player: rpg_game.act(player, "craft", "salve"))
             elif action == "use":

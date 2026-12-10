@@ -18,6 +18,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             create=AsyncMock(side_effect=self.create_player),
             mutate=AsyncMock(side_effect=lambda guild, user, action: action(self.player)),
         )
+        self.cog.solo.storage = self.cog.storage
 
     def create_player(self, guild, user, player):
         if self.player is not None:
@@ -59,21 +60,25 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([button.label for button in home.children], ["В поход", "Сумка", "Отряд", "Ещё"])
         journey = (await self.click(home, "В поход")).edit_original_response.await_args.kwargs["view"]
         self.cog.storage.mutate.assert_not_awaited()
-        self.assertIn("«Смекалка»", journey.text)
-        self.assertEqual([button.label for button in journey.children[:3]], ["Сила", "Смекалка", "Оберег"])
-        with patch("app.modules.rpg_game.random.choice", side_effect=lambda values: values[-1]), patch(
-            "app.modules.rpg_game.random.randint", return_value=16
-        ):
-            result = await self.click(journey, "Сила")
-        after = result.edit_original_response.await_args.kwargs["view"]
-        self.assertIn("«Сила»", after.text)
+        with patch("app.modules.rpg_solo_game.random.choice", side_effect=lambda values: values[2]):
+            result = await self.click(journey, "Начать поход")
+        panel = result.edit_original_response.await_args.kwargs
+        self.assertIn("Камышовый краб", panel["content"])
+        self.assertNotIn("cache", self.player["inventory"])
+        with patch("app.modules.rpg_solo_game.random.randint", return_value=8):
+            for _ in range(2):
+                hit = self.interaction()
+                hit.data = SimpleNamespace(custom_id=panel["components"][0][1].custom_id)
+                await self.cog.solo.on_button(hit)
+                panel = hit.edit_original_response.await_args.kwargs
+        self.assertIn("Поход завершён", panel["content"])
         self.assertEqual(self.player["inventory"]["cache"], 1)
 
-        pack = (await self.click(after, "Сумка")).edit_original_response.await_args.kwargs["view"]
+        pack = (await self.click(panel["view"], "Сумка")).edit_original_response.await_args.kwargs["view"]
         opened = await self.click(pack, "Открыть: Опечатанный ларец")
         self.assertIn("Печать", opened.edit_original_response.await_args.kwargs["content"])
         self.assertNotIn("cache", self.player["inventory"])
-        self.assertEqual(self.cog.storage.mutate.await_count, 2)
+        self.assertEqual(self.cog.storage.mutate.await_count, 4)
 
     async def test_other_player_cannot_use_dashboard(self):
         home = await self.create_from_profile()
@@ -92,9 +97,9 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("сложность: **Сложная**", refreshed.text)
         self.cog.storage.mutate.assert_not_awaited()
 
-        with patch("app.modules.rpg_dashboard.rpg_game.act", return_value="Поход завершён.") as action:
-            await self.click(refreshed, "Оберег")
-        action.assert_called_once_with(self.player, "adventure", "ward", difficulty="hard")
+        with patch.object(self.cog.solo, "open", new_callable=AsyncMock) as open_solo:
+            interaction = await self.click(refreshed, "Начать поход")
+        open_solo.assert_awaited_once_with(interaction, "hard")
 
     async def test_map_button_starts_existing_controller_and_clears_ack_tracking(self):
         home = await self.create_from_profile()

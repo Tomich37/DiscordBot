@@ -12,6 +12,7 @@ from app.modules.rpg_coin_transfer import transfer_coins
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
 from app.modules.rpg_game import RpgError, act, new_player, set_loot_filter
 from app.modules.rpg_market import MARKET_PRICES, ROTATION_SECONDS, buy_market_item, market_goods
+from app.modules.rpg_solo_game import JOURNEY_KEY, journey_action, open_journey
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import Trade
 
@@ -59,6 +60,22 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.storage.create(3, 2, {"coins": 2}))
         self.assertEqual(await self.storage.get(1, 2), {"coins": 1})
         self.assertEqual(await self.storage.get(3, 2), {"coins": 2})
+
+    async def test_solo_enemy_and_hero_persist_between_turns(self):
+        rng = SimpleNamespace(choice=lambda routes: routes[2], randint=lambda *_: 8)
+        await self.storage.create(1, 2, new_player("Мира", "scout"))
+        await self.storage.mutate(1, 2, lambda hero: open_journey(hero, "easy", now=1000, rng=rng))
+        token = (await self.storage.get(1, 2))[JOURNEY_KEY]["token"]
+        await self.storage.mutate(1, 2, lambda hero: journey_action(hero, "wit", token, now=1001, rng=rng))
+
+        reopened = RpgStorage(SimpleNamespace(session_factory=self._session))
+        player = await reopened.get(1, 2)
+        self.assertEqual(player[JOURNEY_KEY]["round"], 2)
+        self.assertGreater(player[JOURNEY_KEY]["enemy_hp"], 0)
+        self.assertNotEqual(player[JOURNEY_KEY]["token"], token)
+        with self.assertRaises(RpgError):
+            await reopened.mutate(1, 2, lambda hero: journey_action(hero, "wit", token, now=1002, rng=rng))
+        self.assertEqual(await reopened.get(1, 2), player)
 
     async def test_nested_inventory_is_saved(self):
         await self.storage.create(1, 2, {"inventory": {"pod": 1}})
