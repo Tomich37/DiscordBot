@@ -9,6 +9,7 @@ from app.modules import rpg_game
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_market import MarketLauncher
 from app.modules.rpg_solo_game import JOURNEY_KEY
+from app.modules.rpg_talents import TREES, known_talents
 
 
 _NO_MENTIONS = disnake.AllowedMentions.none()
@@ -97,8 +98,11 @@ class Dashboard(disnake.ui.View):
             self._button("Лавка", "shop")
             self._button("Спутник", "companion")
             self._button("Характеристики", "details")
+            self._button("Таланты", "talents", primary=True)
             self._button("К герою", "home")
             return "**Другие действия**\nДля сделок с игроками используйте `/rpg trade`."
+        if page == "talents":
+            return self._talent_page(player)
         if page == "companion":
             self._button("К герою", "home")
             if player.get("companion"):
@@ -119,6 +123,22 @@ class Dashboard(disnake.ui.View):
             f"**{player['name']}** — {rpg_game.ROLES[player['role']]} · уровень {player['level']}\n"
             f"Здоровье {hp}/{player['max_hp']} · Монеты {player['coins']}"
         )
+
+    def _talent_page(self, player):
+        role = player["role"]
+        known = known_talents(player)
+        tree = TREES[role]
+        lines = [f"**Таланты · {rpg_game.ROLES[role]}** · ур. **{player['level']}**"]
+        lines.extend(f"✓ **{tree[key].name}** — {tree[key].description(player['level'], known)}" for key in known)
+        upcoming = [
+            f"• **Ур. {talent.level}** — {talent.name} · {'Активный' if talent.cooldown else 'Пассивный'}"
+            for talent in tree.values() if talent.level > player["level"]
+        ]
+        if upcoming:
+            lines.extend(("", "**Откроются позже**", *upcoming))
+        lines.extend(("", "Таланты открываются и усиливаются с уровнем."))
+        self._button("К герою", "home")
+        return "\n".join(lines)
 
     def _difficulty_picker(self):
         select = disnake.ui.StringSelect(

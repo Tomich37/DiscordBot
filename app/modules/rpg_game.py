@@ -8,6 +8,8 @@ from collections import Counter
 from dataclasses import dataclass
 from uuid import uuid4
 
+from app.modules.rpg_talents import MAX_LEVEL, TREES
+
 
 class RpgError(ValueError):
     """Действие недоступно при текущем состоянии персонажа."""
@@ -167,7 +169,7 @@ def new_player(name: str, role: str) -> dict:
 
 
 def _xp_required(level: int) -> int:
-    return 40 + (level - 1) * 20
+    return 40 + (min(level, 10) - 1) * 20 + max(0, level - 10) * 8
 
 
 def _add_item(player: dict, key: str, quantity: int = 1) -> None:
@@ -221,21 +223,27 @@ def credit_loot(player: dict, key: str, quantity: int = 1) -> str:
 
 def award(player: dict, xp: int, coins: int, loot: str | None = None) -> str:
     """Начисляет награду и применяет все полученные уровни."""
+    old_level = player["level"]
     player["xp"] += xp
     player["coins"] += coins
-    result = f"Опыт +{xp}, монеты +{coins}."
+    result = f"Опыт +{xp}, монеты +{coins}." if old_level < MAX_LEVEL else f"Монеты +{coins}."
     if loot is not None:
         result += " " + credit_loot(player, loot)
 
-    old_level = player["level"]
-    while player["xp"] >= _xp_required(player["level"]):
+    while player["level"] < MAX_LEVEL and player["xp"] >= _xp_required(player["level"]):
         player["xp"] -= _xp_required(player["level"])
         player["level"] += 1
         player["skill_points"] += 1
-        player["max_hp"] += 3
-        player["hp"] += 3
+        health_gain = 3 if player["level"] <= 10 else 1
+        player["max_hp"] += health_gain
+        player["hp"] += health_gain
     if player["level"] > old_level:
         result += f" Уровень {player['level']}! Доступны очки навыков: {player['skill_points']}."
+        unlocked = [talent.name for talent in TREES[player["role"]].values() if old_level < talent.level <= player["level"]]
+        if unlocked:
+            result += " Новые таланты: «" + "», «".join(unlocked) + "»."
+    if player["level"] >= MAX_LEVEL:
+        player["xp"] = 0
     return result
 
 
@@ -815,9 +823,10 @@ def profile(player: dict, *, now: float | None = None) -> str:
     hp, rest_finished = health_status(player, now)
     rest = player.get("rest")
     stats = " · ".join(f"{label} +{approach_bonus(player, key)}" for key, label in APPROACHES.items())
+    progression = f"Опыт {player['xp']}/{_xp_required(player['level'])}" if player["level"] < MAX_LEVEL else "Максимальный уровень"
     result = (
         f"**{player['name']}** — {ROLES[player['role']]}\n"
-        f"Уровень {player['level']} · Опыт {player['xp']}/{_xp_required(player['level'])}\n"
+        f"Уровень {player['level']} · {progression}\n"
         f"Здоровье {hp}/{player['max_hp']} · Монеты {player['coins']}\n"
         f"{stats}\n"
         f"Умение класса — {ABILITIES[player['role']][0]}.\n"

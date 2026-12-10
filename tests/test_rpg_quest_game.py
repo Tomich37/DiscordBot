@@ -2,8 +2,8 @@ import json
 import unittest
 from copy import deepcopy
 
-from app.modules.rpg_game import RpgError, act as player_action, new_player
-from app.modules.rpg_quest_game import apply_action, describe, new_quest
+from app.modules.rpg_game import RpgError, act as player_action, award, new_player
+from app.modules.rpg_quest_game import apply_action, describe, new_quest, spell_choices
 
 
 class RpgQuestGameTests(unittest.TestCase):
@@ -17,6 +17,20 @@ class RpgQuestGameTests(unittest.TestCase):
     def start(self):
         self.act(2, "join")
         self.act(1, "start")
+
+    def test_starting_heal_scales_with_level_and_auto_unlocked_passives(self):
+        self.players[2] = new_player("Север", "mystic")
+        for player in self.players.values():
+            award(player, xp=1_000_000, coins=0)
+        self.players[1]["hp"] = 40
+        self.start()
+
+        choices = {action: hint for action, _, hint in spell_choices(self.quest, 2)}
+        self.assertIn("46 здоровья", choices["spell:mending:1"])
+        self.assertIn("spell:dawn:1", choices)
+        self.act(1, "spell:rampart")
+        self.act(2, "spell:mending:1")
+        self.assertEqual(self.quest["fighters"]["1"]["hp"], 86)
 
     def test_complete_both_encounters_rewards_once_after_reload(self):
         self.start()

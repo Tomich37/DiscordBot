@@ -89,7 +89,7 @@ class QuestUiTests(unittest.IsolatedAsyncioTestCase):
         self.storage.players[11]["inventory"]["ward_tonic"] = 2
         panel = build_panel(self.storage.state)
         standard, supplies = panel["components"]
-        self.assertEqual([button.label for button in standard], ["Атака", "Защита", "Помощь", "Отступить"])
+        self.assertEqual([button.label for button in standard], ["Атака", "Защита", "Помощь", "Умения", "Отступить"])
         self.assertEqual([button.label for button in supplies], ["Соляной оберег", "Походный бальзам"])
         first, replay = self.interaction(11), self.interaction(11)
         first.data = replay.data = SimpleNamespace(custom_id=supplies[0].custom_id)
@@ -97,6 +97,28 @@ class QuestUiTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(self.controller.on_button(first), self.controller.on_button(replay))
         self.assertEqual(self.storage.state["votes"], {"11": "ward"})
         self.assertEqual(self.storage.players[11]["inventory"]["ward_tonic"], 1)
+
+    async def test_spell_picker_heals_selected_ally_and_updates_public_panel(self):
+        self.storage.state["fighters"]["11"]["hp"] = 20
+        self.storage.state["fighters"]["12"]["hp"] = 12
+        row = build_panel(self.storage.state)["components"][0]
+        menu = self.interaction(12)
+        menu.data = SimpleNamespace(custom_id=next(button.custom_id for button in row if button.label == "Умения"))
+        select = self.interaction(12, SimpleNamespace(id=31, edit=AsyncMock()))
+        guard = self.interaction(11)
+        guard.data = SimpleNamespace(custom_id=next(button.custom_id for button in row if button.label == "Защита"))
+        with patch("app.modules.rpg_quest_ui.time.time", return_value=3):
+            await self.controller.on_button(menu)
+            picker = menu.edit_original_response.await_args.kwargs["view"].children[0]
+            select.values = [next(option.value for option in picker.options if option.label.endswith("→ Ян"))]
+            await picker.callback(select)
+            self.assertEqual(self.storage.state["votes"], {"12": "spell:mending:11"})
+            await self.controller.on_button(guard)
+
+        self.assertEqual(self.storage.state["fighters"]["11"]["hp"], 26)
+        self.assertEqual(self.storage.state["fighters"]["12"]["hp"], 12)
+        self.assertIn("Исцеляющий свет", self.message.edit.await_args.kwargs["embed"].description)
+        select.message.edit.assert_not_awaited()
 
     async def test_copy_of_active_panel_cannot_submit_vote(self):
         copy = SimpleNamespace(id=31, edit=AsyncMock())

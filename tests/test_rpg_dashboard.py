@@ -103,6 +103,16 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         stranger.response.send_message.assert_awaited_once()
         self.cog.storage.mutate.assert_not_awaited()
 
+    async def test_talent_dashboard_shows_unlocked_effects_and_future_levels(self):
+        home = await self.create_from_profile()
+        self.player["level"] = 5
+        more = (await self.click(home, "Ещё")).edit_original_response.await_args.kwargs["view"]
+        view = (await self.click(more, "Таланты")).edit_original_response.await_args.kwargs["view"]
+        self.assertIn("• **Ур. 15** — Путы · Активный\n• **Ур. 35** — Лёгкий шаг · Пассивный", view.text)
+        self.assertIn("✓ **Острый взгляд** — Пассивно: +1", view.text)
+        self.assertEqual([item.label for item in view.children], ["К герою"])
+        self.cog.storage.mutate.assert_not_awaited()
+
     async def test_equipment_panel_labels_body_locations_and_reuses_equip_rules(self):
         home = await self.create_from_profile()
         self.player["inventory"].update(tideblade=1, tide_shield=1, coat=1)

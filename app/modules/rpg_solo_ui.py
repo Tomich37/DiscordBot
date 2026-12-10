@@ -10,6 +10,7 @@ import disnake
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_game import APPROACHES, DIFFICULTIES, RpgError
 from app.modules.rpg_solo_game import CHECKS, ENEMIES, JOURNEY_KEY, journey_action, journey_actions, journey_panel, open_journey
+from app.modules.rpg_talents import active_talents, known_talents
 
 
 _BUTTON = re.compile(r"rpgsolo:(\d{1,20}):(\d{1,20}):([a-f0-9]{16}):([a-z]+)")
@@ -77,6 +78,17 @@ def build_solo_panel(guild_id: int, user_id: int, player: dict | None, notice: s
                 )
             ),
         ]
+        if not checking:
+            spells = []
+            for key, spell in active_talents(known_talents(player)).items():
+                left = state.get("talent_ready", {}).get(key, 0) - state["round"]
+                label = f"{spell.name} · {left} х." if left > 0 else spell.name
+                spells.append(disnake.ui.Button(
+                    label=label, style=disnake.ButtonStyle.success, custom_id=prefix + key,
+                    disabled=left > 0 or (spell.effect == "heal" and player["hp"] == player["max_hp"]),
+                ))
+            if spells:
+                components.append(disnake.ui.ActionRow(*spells))
     return {
         "content": content, "components": components, "allowed_mentions": _NO_MENTIONS,
         **_art_payload(enemy_key, attachments),

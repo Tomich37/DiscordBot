@@ -17,6 +17,7 @@ from app.modules.rpg_game import (
     ensure_no_solo_journey,
     ensure_rest_finished,
 )
+from app.modules.rpg_talents import MAX_LEVEL, TALENTS, active_talents, attack_growth, combat_xp, known_talents, passive_bonus
 
 
 PARTY_LIMIT = 5
@@ -77,13 +78,18 @@ def new_quest(owner_id: int, now: float, route: str = "strait") -> dict:
 
 def _snapshot(player: dict, now: float) -> dict:
     role = player["role"]
+    level = min(MAX_LEVEL, player["level"])
+    talents = known_talents(player)
     fighter = {
         "role": role,
+        "name": player["name"],
+        "level": level,
+        "talents": list(talents),
         "hp": player["hp"],
         "initial_hp": player["hp"],
         "max_hp": player["max_hp"],
-        "armor": armor_bonus(player),
-        "power": 5 + min(6, max(0, approach_bonus(player, ROLE_APPROACH[role]))),
+        "armor": armor_bonus(player) + passive_bonus(talents, "armor", level),
+        "power": 5 + min(6, max(0, approach_bonus(player, ROLE_APPROACH[role]))) + attack_growth(level),
         "retreated": False,
     }
     companion = player.get("companion")
@@ -104,6 +110,37 @@ def _alive(state: dict) -> dict[str, dict]:
         for key, fighter in state["fighters"].items()
         if fighter["hp"] > 0 and not fighter["retreated"]
     }
+
+
+def _fighter_talents(fighter: dict) -> list | tuple:
+    return fighter["talents"] if "talents" in fighter else known_talents({"role": fighter["role"], "level": 1})
+
+
+def spell_choices(state: dict, actor_id: int) -> list[tuple[str, str, str]]:
+    """Показывает готовые умения и подходящие цели для выбранного бойца."""
+    if state["phase"] != "combat":
+        raise RpgError("Бой уже закончился.")
+    key = str(actor_id)
+    live = _alive(state)
+    if key not in live or key in state["votes"]:
+        raise RpgError("Сейчас вы не можете сделать ход в этом раунде.")
+    fighter = live[key]
+    known = _fighter_talents(fighter)
+    options = []
+    for skill, spell in active_talents(known).items():
+        if fighter.get("talent_ready", {}).get(skill, 0) > state["round"]:
+            continue
+        description = spell.description(fighter.get("level", 1), known)
+        if spell.effect == "heal":
+            for target, ally in live.items():
+                if ally["hp"] < ally["max_hp"]:
+                    name = ally.get("name") or f"Союзник {state['member_ids'].index(int(target)) + 1}"
+                    if target == key:
+                        name = "себя"
+                    options.append((f"spell:{skill}:{target}", f"{spell.name} → {name}", description))
+        else:
+            options.append((f"spell:{skill}", spell.name, description))
+    return options
 
 
 def _spend_supply(action: str, player: dict, live: dict[str, dict], votes: dict) -> None:
@@ -136,6 +173,7 @@ def _enemy_turn(state: dict) -> tuple[str, int, bool]:
 def _set_enemy(state: dict, stage: int) -> None:
     party_size = len(state["member_ids"])
     max_hp = (8 + 5 * party_size) if stage == 0 else (18 + 10 * party_size)
+    max_hp += attack_growth(state.get("combat_level", 1)) * party_size * (2 if stage == 0 else 3)
     state.update(stage=stage, stage_round=1, enemy_hp=max_hp, enemy_max_hp=max_hp)
     state.pop("mark_until", None)
 
@@ -157,7 +195,7 @@ def _end(state: dict, players: dict[int, dict], phase: str, reason: str, now: fl
         player.pop("active_quest_id")
         player["party_ready_at"] = ready_at.isoformat()
         if phase == "complete" and not fighter["retreated"]:
-            reward = award(player, 45, 28, loot)
+            reward = award(player, combat_xp(45, fighter.get("level", 1)), 28, loot)
             if epic_reward:
                 reward += f" За возвращение всем отрядом — {credit_loot(player, 'epic_cache')}"
             lines.append(f"<@{key}> — {reward}")
@@ -183,36 +221,62 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
 
     _, transition, victory = ROUTE_LOG[state.get("route", "strait")]
     _, danger, hits_party = _enemy_turn(state)
+    danger += (state.get("combat_level", 1) - 1) // 6
     power = 0
     cover = state.pop("reserve_cover", 0)
+    weaken = 0
     healed = 0
     supports = []
+    spell_heals = []
     supply_log = []
     scout_attacked = False
     for key, fighter in live.items():
         action = votes.get(key)
+        known = _fighter_talents(fighter)
+        level = fighter.get("level", 1)
         if action == "attack":
-            power += fighter["power"] + _companion_bonus(fighter, "attack")
+            power += fighter["power"] + _companion_bonus(fighter, "attack") + passive_bonus(known, "attack", level)
             scout_attacked = scout_attacked or fighter["role"] == "scout"
         elif action == "guard":
             guardian = fighter["role"] == "guardian"
-            cover = max(cover, (5 if guardian else 3) + _companion_bonus(fighter, "guard"))
+            defense = (5 if guardian else 3) + _companion_bonus(fighter, "guard")
+            cover = max(cover, defense + passive_bonus(known, "shielding", level))
             if guardian:
                 state["reserve_cover"] = GUARDIAN_CARRYOVER
         elif action == "support":
             healing = (5 if fighter["role"] == "mystic" else 3) + _companion_bonus(fighter, "support")
+            healing += passive_bonus(known, "healing", level)
             supports.append((healing, False))
         elif action == "ward":
             cover = max(cover, WARD_COVER)
             supply_log.append("Соляной оберег прикрыл отряд.")
         elif action == "balm":
             supports.append((BALM_HEALING, True))
+        elif action and action.startswith("spell:"):
+            skill, _, target = action.removeprefix("spell:").partition(":")
+            spell = TALENTS[skill]
+            effect = spell.strength(level, known)
+            fighter.setdefault("talent_ready", {})[skill] = state["round"] + spell.cooldown
+            if spell.effect == "strike":
+                power += effect
+                scout_attacked = scout_attacked or fighter["role"] == "scout"
+            elif spell.effect == "cover":
+                cover = max(cover, effect)
+            elif spell.effect == "weaken":
+                weaken = max(weaken, effect)
+            elif target in live:
+                spell_heals.append((live[target], effect))
+            supply_log.append(f"<@{key}> — «{spell.name}».")
 
     # Метка помогает только при атаке. Несколько Следопытов продлевают её, но не складывают урон.
     if power and state.get("mark_until", 0) >= state["round"]:
         power += SCOUT_MARK_DAMAGE
 
     # Сначала лечим умениями, затем применяем бальзам к самому раненому бойцу в строю.
+    for target, healing in spell_heals:
+        restored = min(target["max_hp"] - target["hp"], healing)
+        target["hp"] += restored
+        healed += restored
     for healing, balm in sorted(supports, key=lambda support: support[1]):
         target = min(live.values(), key=lambda fighter: fighter["hp"] / fighter["max_hp"])
         restored = min(target["max_hp"] - target["hp"], healing)
@@ -243,7 +307,7 @@ def _advance(state: dict, players: dict[int, dict], now: float) -> str:
         for key in targets:
             fighter = live[key]
             padding = 3 if key not in votes else 0
-            hit = min(fighter["hp"], max(0, danger - cover - fighter["armor"] - padding))
+            hit = min(fighter["hp"], max(0, danger - weaken - cover - fighter["armor"] - padding))
             fighter["hp"] -= hit
             damage += hit
         if not _alive(state):
@@ -303,6 +367,7 @@ def _lobby_action(state: dict, players: dict[int, dict], actor_id: int, action: 
                 raise RpgError(f"<@{user_id}> сможет выйти в вылазку <t:{int(ready_time)}:R>.")
 
     state["fighters"] = {str(user_id): _snapshot(players[user_id], now) for user_id in members}
+    state["combat_level"] = sum(fighter["level"] for fighter in state["fighters"].values()) // len(members)
     for user_id in members:
         players[user_id]["active_quest_id"] = state["quest_id"]
     intro, _, _ = ROUTE_LOG[state.get("route", "strait")]
@@ -336,7 +401,8 @@ def apply_action(
         raise RpgError("Время выбора вышло. Обновите сообщение квеста.")
     if phase == "lobby":
         return _lobby_action(state, players, actor_id, action, now)
-    if action not in ACTIONS:
+    is_spell = action.startswith("spell:")
+    if not is_spell and action not in ACTIONS:
         raise RpgError("Это действие недоступно после начала квеста.")
     key = str(actor_id)
     live = _alive(state)
@@ -344,6 +410,12 @@ def apply_action(
         raise RpgError("В этом раунде могут действовать только бойцы отряда.")
     if key in state["votes"]:
         raise RpgError("Вы уже сделали выбор в этом раунде.")
+    label = ACTIONS.get(action)
+    if is_spell:
+        legal = {value: name for value, name, _ in spell_choices(state, actor_id)}
+        if action not in legal:
+            raise RpgError("Умение или выбранная цель сейчас недоступны.")
+        label = legal[action]
     if action in SUPPLY_ITEMS:
         player = players.get(actor_id)
         if player is None:
@@ -352,7 +424,7 @@ def apply_action(
     state["votes"][key] = action
     if state["votes"].keys() == live.keys():
         return _advance(state, players, now)
-    return f"Вы выбрали «{ACTIONS[action]}»."
+    return f"Вы выбрали «{label}»."
 
 
 def describe(state: dict) -> str:
@@ -369,7 +441,8 @@ def describe(state: dict) -> str:
     if state["phase"] != "combat":
         return f"{title}\n{state['log']}"
 
-    threat, _, _ = _enemy_turn(state)
+    threat, danger, _ = _enemy_turn(state)
+    danger += (state.get("combat_level", 1) - 1) // 6
     effects = []
     mark_until = state.get("mark_until", 0)
     if mark_until >= state["round"]:
@@ -397,7 +470,7 @@ def describe(state: dict) -> str:
         title,
         f"**Раунд {state['round']}** · выбор до <t:{int(state['deadline'])}:t>",
         f"{ROUTE_ENEMIES[route][state['stage']]} — **{state['enemy_hp']}/{state['enemy_max_hp']}** здоровья",
-        f"Следующее действие врага: **{threat}**.",
+        f"Следующее действие врага: **{threat}** · урон до защиты: **{danger}**.",
         *effects,
         state["log"],
         *fighters,

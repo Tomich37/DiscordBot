@@ -67,6 +67,29 @@ class SoloGameTests(unittest.TestCase):
         self.assertEqual(self.hero["inventory"]["glowleaf"], 1)
         self.assertEqual(self.hero["hp"], self.hero["max_hp"])
 
+    def test_battle_talent_cooldown_survives_reload_and_passive_adds_damage(self):
+        self.hero["level"] = 15
+        open_journey(self.hero, "normal", now=10, rng=FixedRoll(route=2))
+        state = self.hero[JOURNEY_KEY]
+        self.assertEqual(state["enemy_hp"], ENEMIES["shade"].hp + 6)
+        self.assertIn("Точный выстрел", self.turn("precise"))
+        self.hero = json.loads(json.dumps(self.hero))
+        state = self.hero[JOURNEY_KEY]
+        token = state["token"]
+        with self.assertRaisesRegex(RpgError, "перезаряжается"):
+            self.turn("precise")
+        self.assertEqual(state["token"], token)
+        self.assertIn("Урон врагу: 10", self.turn("ward"))
+        self.assertEqual(state["enemy_hp"], 1)
+        self.turn("breathe")
+        self.assertIn("Точный выстрел", self.turn("precise"))
+
+    def test_skill_cannot_replace_resource_check(self):
+        self.hero["level"] = 5
+        open_journey(self.hero, "easy", now=10, rng=FixedRoll())
+        with self.assertRaises(RpgError):
+            self.turn("precise")
+
     def test_hard_route_requires_search_then_monster_then_boss(self):
         self.hero["equipment"] = {"armor": "coat", "offhand": "tide_shield"}
         self.hero["skill"]["wit"] = 3

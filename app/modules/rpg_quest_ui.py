@@ -10,7 +10,7 @@ from disnake.ext import tasks
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_game import RpgError
-from app.modules.rpg_quest_game import apply_action, describe, new_quest
+from app.modules.rpg_quest_game import apply_action, describe, new_quest, spell_choices
 from app.modules.rpg_quest_storage import RpgQuestStorage
 
 
@@ -28,6 +28,7 @@ _COMBAT_BUTTONS = (
     ("attack", "Атака", _DANGER),
     ("guard", "Защита", _PRIMARY),
     ("support", "Помощь", disnake.ButtonStyle.success),
+    ("spells", "Умения", _PRIMARY),
     ("retreat", "Отступить", _BASIC),
 )
 _SUPPLY_BUTTONS = (
@@ -56,7 +57,7 @@ def build_panel(state: dict) -> dict:
             name="Действия отряда",
             value=(
                 "**Атака** наносит урон, **Защита** прикрывает отряд, **Помощь** лечит самого раненого союзника. "
-                "**Отступить** позволяет выйти из боя.\n"
+                "**Умения** открывают заклинания класса. **Отступить** позволяет выйти из боя.\n"
                 "Следопыт отмечает цель атакой. Хранитель дольше держит прикрытие, Мистик сильнее лечит."
             ),
             inline=False,
@@ -200,16 +201,62 @@ class QuestController:
             inter, self.bot.logger, "кнопки RPG-квеста", with_message=True, ephemeral=True
         ):
             return
-        try:
-            result = await self._perform_action(inter, quest_id, int(round_text), action)
-        except Exception:
-            self.bot.logger.exception("Ошибка обработки кнопки RPG-квеста")
-            result = "Не удалось обработать действие. Проверьте актуальную панель через `/rpg quest`."
+        if action == "spells":
+            try:
+                await self._spell_picker(inter, quest_id, int(round_text))
+            except RpgError as error:
+                await inter.edit_original_response(content=str(error), allowed_mentions=_NO_MENTIONS)
+            return
+        result = await self._run_action(inter, quest_id, int(round_text), action)
         await inter.edit_original_response(content=result, allowed_mentions=_NO_MENTIONS)
 
-    async def _perform_action(self, inter, quest_id, expected_round, action):
+    async def _run_action(self, inter, quest_id, expected_round, action, *, panel_message=None):
+        try:
+            return await self._perform_action(inter, quest_id, expected_round, action, panel_message=panel_message)
+        except Exception:
+            self.bot.logger.exception("Ошибка обработки кнопки RPG-квеста")
+            return "Не удалось обработать действие. Проверьте актуальную панель через `/rpg quest`."
+
+    async def _spell_picker(self, inter, quest_id, expected_round):
+        state = await self.quests.get(inter.guild_id, inter.channel_id)
+        panel_message = inter.message
+        actor_id = inter.author.id
+        if not self._matches_panel(state, quest_id, panel_message.id):
+            raise RpgError(_STALE_PANEL)
+        if state["round"] != expected_round or state.get("deadline") is None or state["deadline"] <= time.time():
+            raise RpgError("Раунд уже завершился. Проверьте актуальные кнопки.")
+        choices = spell_choices(state, actor_id)
+        if not choices:
+            await inter.edit_original_response(content="Сейчас нет готового умения с подходящей целью. Выберите другое действие.")
+            return
+        offered = {value for value, _, _ in choices}
+        view = disnake.ui.View(timeout=45)
+        picker = disnake.ui.StringSelect(
+            placeholder="Выберите умение и цель",
+            options=[disnake.SelectOption(label=label, value=value, description=hint[:100]) for value, label, hint in choices],
+        )
+
+        async def cast(click):
+            if (click.guild_id, click.channel_id, click.author.id) != (inter.guild_id, inter.channel_id, actor_id):
+                await click.response.send_message("Это меню открыто для другого игрока.", ephemeral=True)
+                return
+            if len(click.values) != 1 or click.values[0] not in offered:
+                await click.response.send_message("Выберите умение и цель из списка.", ephemeral=True)
+                return
+            if not await defer_interaction(click, self.bot.logger, "выбора умения в RPG-квесте", with_message=False):
+                return
+            result = await self._run_action(click, quest_id, expected_round, click.values[0], panel_message=panel_message)
+            await click.edit_original_response(content=result, view=None, allowed_mentions=_NO_MENTIONS)
+            view.stop()
+
+        picker.callback = cast
+        view.add_item(picker)
+        await inter.edit_original_response(content="Умение занимает ход в этом раунде.", view=view)
+
+    async def _perform_action(self, inter, quest_id, expected_round, action, *, panel_message=None):
         guild_id, channel_id = inter.guild_id, inter.channel_id
-        message_id, actor_id = inter.message.id, inter.author.id
+        message = inter.message if panel_message is None else panel_message
+        message_id, actor_id = message.id, inter.author.id
         async with self._lock_for(guild_id, channel_id):
             state = await self.quests.get(guild_id, channel_id)
             if not self._matches_panel(state, quest_id, message_id):
@@ -247,7 +294,7 @@ class QuestController:
                 return _STALE_PANEL
             state, status = result
             try:
-                await inter.message.edit(**build_panel(state))
+                await message.edit(**build_panel(state))
             except disnake.HTTPException:
                 self.bot.logger.warning("Не удалось обновить панель RPG-квеста в канале %s", channel_id)
                 return f"{status}\nДля обновления панели вызовите `/rpg quest`."

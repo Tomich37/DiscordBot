@@ -25,6 +25,7 @@ from app.modules.rpg_game import (
     set_loot_filter,
     settle_rest,
 )
+from app.modules.rpg_talents import TALENTS, TREES, known_talents
 
 
 class FirstChoice:
@@ -51,6 +52,28 @@ class RpgGameTests(unittest.TestCase):
         act(self.player, "train", "force")
         self.assertEqual(self.player["skill_points"], 1)
         self.assertEqual(approach_bonus(self.player, "force"), 4)
+
+    def test_talents_unlock_automatically_up_to_level_cap_for_existing_hero(self):
+        self.player["talents"] = {"guardian": ["bastion"]}
+        self.assertEqual(known_talents(self.player), ("rampart",))
+        notice = award(self.player, xp=280, coins=0)
+        self.assertEqual(self.player["level"], 5)
+        self.assertEqual(known_talents(self.player), ("rampart", "endurance"))
+        self.assertIn("Стойкость", notice)
+
+        notice = award(self.player, xp=1_000_000, coins=0)
+        self.assertEqual(self.player["level"], 100)
+        self.assertEqual(known_talents(self.player), tuple(TREES["guardian"]))
+        self.assertIn("Несокрушимый бастион", notice)
+        cap_health = self.player["max_hp"]
+        award(self.player, xp=1_000_000, coins=5)
+        self.assertEqual((self.player["level"], self.player["xp"], self.player["max_hp"]), (100, 0, cap_health))
+        self.assertIn("Максимальный уровень", profile(self.player))
+
+    def test_active_and_passive_strength_increases_with_character_level(self):
+        self.assertEqual([TALENTS["precise"].strength(level) for level in (1, 50, 100)], [7, 21, 35])
+        self.assertEqual([TALENTS["mending"].strength(level) for level in (1, 50, 100)], [8, 22, 36])
+        self.assertEqual([TALENTS["endurance"].strength(level) for level in (5, 50, 100)], [1, 2, 3])
 
     def test_adventure_difficulty_changes_success_threshold_and_payout(self):
         helpers = {mode: deepcopy(self.player) for mode in ("easy", "normal", "hard")}
