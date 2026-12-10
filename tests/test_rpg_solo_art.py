@@ -1,47 +1,38 @@
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from app.modules.rpg_solo_ui import _art_payload
+from app.modules.rpg_game import new_player
+from app.modules.rpg_solo_game import ENEMIES, JOURNEY_KEY, open_journey
+from app.modules.rpg_solo_ui import _ART_IDS, _monster_embed, build_solo_panel
 
 
 class SoloArtTests(unittest.TestCase):
-    def setUp(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.folder = Path(folder.name)
-        patcher = patch("app.modules.rpg_solo_ui._MONSTER_ART", self.folder)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+    def test_all_monsters_use_discord_urls_without_expiring_signatures(self):
+        self.assertEqual(set(_ART_IDS), set(ENEMIES))
+        self.assertEqual(len(set(_ART_IDS.values())), len(ENEMIES))
+        for key, attachment_id in _ART_IDS.items():
+            with self.subTest(key=key):
+                embed = _monster_embed(key)
+                self.assertEqual(
+                    embed.image.url,
+                    f"https://cdn.discordapp.com/attachments/1186903406196047954/{attachment_id}/{key}.png",
+                )
 
-    def test_art_uploads_once_and_is_retained_between_turns(self):
-        (self.folder / "crab.png").touch()
-        opened = _art_payload("crab", None)
-        self.addCleanup(opened["file"].close)
-        self.assertEqual(opened["file"].filename, "crab.png")
-        self.assertEqual(opened["embed"].image.url, "attachment://crab.png")
-        self.assertNotIn("attachments", opened)
+    def test_battle_panel_changes_image_and_clears_it_after_the_battle(self):
+        player = new_player("Мира", "scout")
+        open_journey(player, "normal", now=1000)
+        state = player[JOURNEY_KEY]
+        state.update(route=["crab", "heron"], enemy_hp=11, enemy_max_hp=11)
+        first = build_solo_panel(1, 2, player, "Ваш ход")
+        self.assertTrue(first["embed"].image.url.endswith("/crab.png"))
+        self.assertNotIn("file", first)
+        self.assertNotIn("attachments", first)
 
-        updated = _art_payload("crab", [SimpleNamespace(filename="crab.png")])
-        self.assertNotIn("file", updated)
-        self.assertNotIn("attachments", updated)
-        self.assertEqual(updated["embed"].image.url, "attachment://crab.png")
+        state.update(stage=1, enemy_hp=17, enemy_max_hp=17)
+        next_panel = build_solo_panel(1, 2, player, "Следующий враг")
+        self.assertTrue(next_panel["embed"].image.url.endswith("/heron.png"))
 
-    def test_next_enemy_replaces_attachment_and_noncombat_clears_it(self):
-        (self.folder / "heron.png").touch()
-        old = [SimpleNamespace(filename="crab.png")]
-        updated = _art_payload("heron", old)
-        self.addCleanup(updated["file"].close)
-        self.assertEqual(updated["file"].filename, "heron.png")
-        self.assertEqual(updated["attachments"], [])
-        self.assertEqual(updated["embed"].image.url, "attachment://heron.png")
-        self.assertEqual(_art_payload(None, old), {"embed": None, "attachments": []})
+        del player[JOURNEY_KEY]
+        self.assertIsNone(build_solo_panel(1, 2, player, "Поход завершён")["embed"])
 
     def test_missing_art_leaves_a_text_panel(self):
-        self.assertEqual(_art_payload("sprite", None), {"embed": None})
-        self.assertEqual(
-            _art_payload("sprite", [SimpleNamespace(filename="crab.png")]),
-            {"embed": None, "attachments": []},
-        )
+        self.assertIsNone(_monster_embed("reeds"))
