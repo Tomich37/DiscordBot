@@ -13,6 +13,7 @@ from app.modules.logger import SetLogs
 from app.modules.async_database import AsyncDatabase
 from app.modules.database import Database
 from app.modules.interaction_response import (
+    InitialResponseUnavailable,
     acknowledge_slash_command,
     clear_deferred_interaction_response,
     get_interaction_command_name,
@@ -395,6 +396,9 @@ class Bot(commands.Bot):
         error: Exception
     ) -> None:
         """Обработчик ошибок для слеш-команд"""
+        if isinstance(error, InitialResponseUnavailable):
+            return
+
         if isinstance(error, commands.MissingPermissions):
             missing_perms = ", ".join(error.missing_permissions)
             self.logger.warning(
@@ -464,8 +468,13 @@ async def main():
         msg_handler = Messages(logger, pybot, message)
         await msg_handler.process_message()
 
-    await load_cogs(pybot)
-    await pybot.start(MAIN_TOKEN)
+    try:
+        await load_cogs(pybot)
+        await pybot.start(MAIN_TOKEN)
+    finally:
+        # HTTP-сессия создаётся ещё до подключения к Discord.
+        if not pybot.is_closed():
+            await pybot.close()
 
 if __name__ == "__main__":
     asyncio.run(main())

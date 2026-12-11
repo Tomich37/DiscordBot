@@ -2,6 +2,7 @@
 from disnake.ext import commands
 
 from app.modules.interaction_response import send_interaction_response
+from app.modules.rpg_help import RPG_ADMIN_HELP, RPG_HELP
 
 
 BOT_NAME = "Emiliabot"
@@ -22,6 +23,7 @@ CATEGORY_ORDER = (
     "Утилиты",
     "Развлечения",
     "Алхимия и валюта",
+    "РПГ",
     "Музыка",
     "Администрирование",
 )
@@ -29,6 +31,20 @@ CATEGORY_ORDER = (
 
 # Единый каталог команд, чтобы общая и подробная справка не расходились.
 COMMANDS_INFO = {
+    "rpg": {
+        "title": "/rpg",
+        "category": "РПГ",
+        "kind": "Группа слэш-команд",
+        "short": "Приключения по архипелагу, развитие персонажа и групповые вылазки.",
+        "params": [],
+        "details": [
+            "Откройте `/rpg profile` для развития героя, `/rpg world` для приключений или `/rpg trade` для торговли.",
+            "Введите `rpg` в параметре `command`, чтобы открыть справку по каждому меню.",
+        ],
+        "admin_only": False,
+    },
+    **RPG_HELP,
+    "rpg_admin": RPG_ADMIN_HELP,
     "help": {
         "title": "/help",
         "category": "Справка",
@@ -573,25 +589,32 @@ class Help(commands.Cog):
 
     @staticmethod
     def _get_ordered_commands() -> list[tuple[str, dict]]:
+        # Общая справка показывает три игровых входа RPG.
+        summary = [
+            (key, info) for key, info in COMMANDS_INFO.items()
+            if info["category"] != "РПГ" or key in RPG_HELP
+        ]
         ordered_commands = []
         for category in CATEGORY_ORDER:
             ordered_commands.extend(
                 (command_key, info)
-                for command_key, info in COMMANDS_INFO.items()
+                for command_key, info in summary
                 if info["category"] == category
             )
 
         ordered_keys = {command_key for command_key, _ in ordered_commands}
         ordered_commands.extend(
             (command_key, info)
-            for command_key, info in COMMANDS_INFO.items()
+            for command_key, info in summary
             if command_key not in ordered_keys
         )
         return ordered_commands
 
     @staticmethod
     def _get_help_command_matches(current: str) -> list[tuple[str, str]]:
-        current_lower = current.strip().lower()
+        current_lower = Help._normalize_command(current)
+        if current_lower == "rpg":
+            return [(info["title"], key) for key, info in RPG_HELP.items()]
         matches = []
 
         for command_key, info in COMMANDS_INFO.items():
@@ -603,6 +626,10 @@ class Help(commands.Cog):
 
         matches.sort(key=lambda item: item[0])
         return matches[:25]
+
+    @staticmethod
+    def _normalize_command(value: str) -> str:
+        return " ".join(value.strip().lstrip("/").casefold().split())
 
     @staticmethod
     def _chunk_commands(
@@ -676,6 +703,7 @@ class Help(commands.Cog):
         command: Интересующая команда
         """
         try:
+            command = self._normalize_command(command)
             if command not in COMMANDS_INFO:
                 await send_interaction_response(inter,
                     "Команда не найдена. Начните ввод и выберите вариант из подсказок.",
@@ -703,6 +731,9 @@ class Help(commands.Cog):
 
             details_text = "\n".join(f"• {detail}" for detail in command_info["details"])
             embed.add_field(name="Подробности", value=details_text, inline=False)
+
+            if example := command_info.get("example"):
+                embed.add_field(name="Пример", value=f"`{example}`", inline=False)
 
             await send_interaction_response(inter, embed=embed)
         except Exception as e:

@@ -46,6 +46,7 @@ class AsyncDatabase:
 
     TRACKED_CHANNELS_CACHE_TTL = 30.0
     ACTIVE_CONTESTS_CACHE_TTL = 5.0
+    session_factory = AsyncSession
 
     def __init__(self, sync_database: Database | None = None) -> None:
         self._sync_database = sync_database or Database()

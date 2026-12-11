@@ -1,0 +1,3 @@
+[mcp_servers.discord_graphify]
+command = "python"
+args = ["-X", "utf8", "scripts/project_index.py", "serve"]

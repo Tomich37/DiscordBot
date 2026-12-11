@@ -6,8 +6,10 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
+    JSON,
     Numeric,
     String,
     Text,
@@ -172,6 +174,42 @@ class MusicPlaylistTrack(Base):
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RpgPlayer(Base):
+    __tablename__ = "rpg_players"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    user_id = Column(BigInteger, primary_key=True)
+    # Состояние персонажа хранится целиком, чтобы сохранять игровые изменения атомарно.
+    state = Column(JSON, nullable=False)
+
+
+class RpgQuest(Base):
+    __tablename__ = "rpg_quests"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    channel_id = Column(BigInteger, primary_key=True)
+    deadline = Column(Float, nullable=True, index=True)
+    # Канал хранит текущую вылазку, включая последний результат.
+    state = Column(JSON, nullable=False)
+
+
+class RpgGuildSettings(Base):
+    __tablename__ = "rpg_guild_settings"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    channel_id = Column(BigInteger, nullable=True)
+
+
+class RpgMerchantVisit(Base):
+    __tablename__ = "rpg_merchant_visits"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    next_at = Column(BigInteger, nullable=False)
+    ends_at = Column(BigInteger, nullable=True)
+    channel_id = Column(BigInteger, nullable=True)
+    message_id = Column(BigInteger, nullable=True)
 
 
 class AlchemyPlayer(Base):
