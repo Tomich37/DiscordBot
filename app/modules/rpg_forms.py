@@ -9,9 +9,12 @@ from app.modules.rpg_coin_transfer import MAX_COIN_TRANSFER, launch_coin_transfe
 from app.modules.rpg_trade import MAX_TRADE_PRICE, launch_trade
 
 
-def _select(field, label, options):
+def _select(field, label, options, *, hints=None):
     return disnake.ui.Label(label, disnake.ui.StringSelect(
-        custom_id=field, options=[disnake.SelectOption(label=name[:100], value=key) for key, name in options.items()],
+        custom_id=field, options=[
+            disnake.SelectOption(label=name[:100], value=key, description=hints[key] if hints else None)
+            for key, name in options.items()
+        ],
     ))
 
 
@@ -29,7 +32,7 @@ def _amount(values, field, minimum, maximum):
 
 
 class ActionForm(disnake.ui.Modal):
-    def __init__(self, dashboard, action, player):
+    def __init__(self, dashboard, action, player, offer_group="all", request_group="other"):
         self.dashboard = dashboard
         self.action = action
         self.submitted = False
@@ -40,7 +43,8 @@ class ActionForm(disnake.ui.Modal):
             title = "Открыть ларцы"
             components = [_select("choice", "Редкость", {
                 key: label for key, label in game.CHEST_TYPES.items() if player["inventory"].get(game.CHEST_ITEMS[key])
-            }), _number("amount", "Сколько открыть", game.CHEST_BATCH_LIMIT, default="1")]
+            }, hints={key: game.chest_odds(key) for key in game.CHEST_TYPES}),
+                _number("amount", "Сколько открыть", game.CHEST_BATCH_LIMIT, default="1")]
         else:
             title = {"transfer": "Перевести монеты", "exchange": "Предложить обмен", "sale": "Предложить продажу"}[action]
             components = [disnake.ui.Label("Получатель", disnake.ui.UserSelect(custom_id="member"))]
@@ -51,6 +55,7 @@ class ActionForm(disnake.ui.Modal):
                     _select("offer", "Предлагаемый предмет", {
                         key: f"{game.ITEMS[key].name} · в сумке {player['inventory'][key]}"
                         for key in game.action_choices(player, "sell")
+                        if offer_group == "all" or game.item_group(key) == offer_group
                     }),
                     _number("offer_quantity", "Сколько отдаёте", 99, default="1"),
                 ))
@@ -58,7 +63,10 @@ class ActionForm(disnake.ui.Modal):
                     components.append(_number("price", "Цена всей партии", MAX_TRADE_PRICE))
                 else:
                     components.extend((
-                        _select("request", "Предмет, который хотите получить", {key: item.name for key, item in game.ITEMS.items()}),
+                        _select("request", "Предмет, который хотите получить", {
+                            key: f"{item.name} · {game.item_rarity(key)}" for key, item in game.ITEMS.items()
+                            if game.item_group(key) == request_group
+                        }),
                         _number("request_quantity", "Сколько хотите получить", 99, default="1"),
                     ))
         super().__init__(title=title, components=components)

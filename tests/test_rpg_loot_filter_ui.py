@@ -39,10 +39,21 @@ class RpgLootFilterUiTests(unittest.IsolatedAsyncioTestCase):
         settings = inter.send.await_args.kwargs
         self.assertTrue(settings["ephemeral"])
         view = settings["view"]
-        self.assertEqual(len(view.picker.options), len(ITEMS))
+        self.assertEqual({option.value for option in view.picker.options + view.gear_picker.options}, set(ITEMS))
+        self.assertLessEqual(len(view.picker.options), 25)
+        self.assertLessEqual(len(view.gear_picker.options), 25)
         self.assertTrue(view.save.disabled)
         self.storage.mutate.assert_not_awaited()
         view.stop()
+
+    async def test_switching_item_groups_does_not_clear_other_selections(self):
+        self.player["loot_filter"] = ["salve"]
+        view = LootFilterView(self.storage, 11, 22, ["salve"])
+        inter = self.interaction()
+        await view._update_selection(inter, {"dawn_scepter"}, group="gear")
+        await view._update_selection(inter, {"copper"}, group="other")
+        await view.save.callback(inter)
+        self.assertEqual(set(self.player["loot_filter"]), {"dawn_scepter", "copper"})
 
     async def test_selection_is_saved_only_once_and_does_not_sell_bag(self):
         view = LootFilterView(self.storage, 11, 22, [])

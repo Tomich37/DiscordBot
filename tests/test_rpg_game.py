@@ -1,9 +1,11 @@
 import json
 import unittest
+from collections import Counter
 from copy import deepcopy
 
 from app.modules.rpg_game import (
     CHEST_BATCH_LIMIT,
+    ITEMS,
     RpgError,
     act,
     action_choices,
@@ -25,6 +27,8 @@ from app.modules.rpg_game import (
     settle_rest,
     sync_health,
     talent_attribute_power,
+    _CHEST_RULES,
+    _roll_chest,
 )
 from app.modules.rpg_talents import TALENTS, TREES, known_talents
 
@@ -355,20 +359,30 @@ class RpgGameTests(unittest.TestCase):
         self.assertEqual(self.player["inventory"], {"salve": 1, "cache": 1, "driftwood": 1})
         act(self.player, "chest", rng=FirstChoice(16))
         self.assertNotIn("cache", self.player["inventory"])
-        self.assertIn("elixir", self.player["inventory"])
+        self.assertEqual(self.player["inventory"]["salve"], 2)
 
     def test_batch_chests_group_rewards_and_leave_other_rarities(self):
         self.player["inventory"].update(cache=1, rare_cache=CHEST_BATCH_LIMIT, epic_cache=1)
         coins = self.player["coins"]
         result = act(self.player, "chest", "rare", quantity=CHEST_BATCH_LIMIT, rng=FirstChoice(16))
-        self.assertIn(f"Походный бальзам ×{CHEST_BATCH_LIMIT}", result)
+        self.assertIn(f"Эссенция светолиста ×{CHEST_BATCH_LIMIT}", result)
         self.assertEqual(self.player["coins"], coins + 11 * CHEST_BATCH_LIMIT)
         self.assertEqual(self.player["inventory"], {
-            "salve": 1, "cache": 1, "epic_cache": 1, "field_balm": CHEST_BATCH_LIMIT
+            "salve": 1, "cache": 1, "epic_cache": 1, "glow_essence": CHEST_BATCH_LIMIT
         })
-        act(self.player, "chest", "epic", rng=FirstChoice(16))
+        act(self.player, "chest", "epic", rng=FirstChoice(59))
         self.assertNotIn("epic_cache", self.player["inventory"])
         self.assertEqual(self.player["inventory"]["tideblade"], 1)
+
+    def test_chest_rarity_odds_are_exact_and_exclude_chests_from_loot(self):
+        for rarity, expected in (
+            ("normal", {"common": 62, "uncommon": 27, "rare": 10, "epic": 1}),
+            ("rare", {"common": 8, "uncommon": 40, "rare": 44, "epic": 7, "legendary": 1}),
+            ("epic", {"uncommon": 15, "rare": 43, "epic": 36, "legendary": 6}),
+        ):
+            keys = [_roll_chest(_CHEST_RULES[rarity], FirstChoice(roll)) for roll in range(1, 101)]
+            self.assertEqual(Counter(ITEMS[key].rarity for key in keys), expected)
+            self.assertTrue(set(keys).isdisjoint({rules.item_key for rules in _CHEST_RULES.values()}))
 
     def test_loot_filter_only_sells_future_drops_at_manual_price(self):
         bag = self.player["inventory"]
@@ -402,6 +416,9 @@ class RpgGameTests(unittest.TestCase):
     def test_batch_separates_autosale_and_kept_items(self):
         class MixedRewards:
             rewards = iter(("elixir", "copper", "copper"))
+
+            def randint(self, _low, _high):
+                return 1
 
             def choice(self, options):
                 result = next(self.rewards)

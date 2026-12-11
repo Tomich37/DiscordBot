@@ -40,6 +40,11 @@ COMPANIONS = {
     "tern": ("Пёстрая крачка", "driftwood"),
     "moth": ("Лунный мотылёк", "glowleaf"),
 }
+RARITIES = {
+    "common": "Обычный", "uncommon": "Необычный", "rare": "Редкий",
+    "epic": "Эпический", "legendary": "Легендарный",
+}
+_RARITY_PRICE = dict(zip(RARITIES, (8, 18, 32, 60, 110)))
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,12 @@ class Item:
     heal: int = 0
     two_handed: bool = False
     stats: tuple[tuple[str, int], ...] = ()
+    rarity: str = "common"
+
+
+def _gear(name, rarity, slot, *, stats=(), armor=0, two_handed=False):
+    value = _RARITY_PRICE[rarity] + 4 * sum(amount for _, amount in stats) + 7 * armor
+    return Item(name, value, slot=slot, power=armor, two_handed=two_handed, stats=stats, rarity=rarity)
 
 
 @dataclass(frozen=True)
@@ -79,17 +90,19 @@ class ChestRules:
     label: str
     item_key: str
     coins: int
-    loot: tuple[str, ...]
+    odds: tuple[int, ...]
 
 
 _CHEST_RULES = {
-    "normal": ChestRules("Обычный", "cache", 7, ("elixir", "copper", "beacon_shard", "coat", "glowleaf")),
-    "rare": ChestRules("Редкий", "rare_cache", 11, ("field_balm", "ward_tonic", "beacon_shard", "lantern")),
-    "epic": ChestRules("Эпический", "epic_cache", 16, ("tideblade", "lantern", "ward_tonic", "field_balm")),
+    "normal": ChestRules("Обычный", "cache", 7, (62, 27, 10, 1, 0)),
+    "rare": ChestRules("Редкий", "rare_cache", 11, (8, 40, 44, 7, 1)),
+    "epic": ChestRules("Эпический", "epic_cache", 16, (0, 15, 43, 36, 6)),
 }
 CHEST_TYPES = {key: rules.label for key, rules in _CHEST_RULES.items()}
 CHEST_ITEMS = {key: rules.item_key for key, rules in _CHEST_RULES.items()}
+_CHEST_ITEM_TYPES = {key: rarity for rarity, key in CHEST_ITEMS.items()}
 CHEST_BATCH_LIMIT = 10
+INVENTORY_PAGE_SIZE = 10
 
 
 ITEMS = {
@@ -97,22 +110,44 @@ ITEMS = {
     "elixir": Item("Настой зарницы", 18, heal=22),
     "driftwood": Item("Обломок плавника", 3),
     "glowleaf": Item("Светолист", 4),
-    "glow_essence": Item("Эссенция светолиста", 7),
+    "glow_essence": Item("Эссенция светолиста", 7, rarity="uncommon"),
     "copper": Item("Медный осколок", 5),
-    "ward_tonic": Item("Соляной оберег", 14),
-    "field_balm": Item("Походный бальзам", 14),
-    "beacon_shard": Item("Осколок маяка", 16),
+    "ward_tonic": Item("Соляной оберег", 14, rarity="uncommon"),
+    "field_balm": Item("Походный бальзам", 14, rarity="uncommon"),
+    "beacon_shard": Item("Осколок маяка", 16, rarity="rare"),
     "spear": Item("Копьё дозорного", 32, "weapon", "force", 3, stats=(("endurance", 2),)),
     "sling": Item("Праща ловчего", 32, "weapon", "wit", 3, stats=(("luck", 2),)),
     "coat": Item("Штормовой плащ", 28, "armor", power=2, stats=(("endurance", 3),)),
-    "tide_shield": Item("Щит берегового дозора", 22, "offhand", power=2, stats=(("ward", 2), ("endurance", 2))),
-    "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3, stats=(("luck", 3),)),
-    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5, two_handed=True, stats=(("wit", 2),)),
+    "tide_shield": Item("Щит берегового дозора", 22, "offhand", power=2, stats=(("ward", 2), ("endurance", 2)), rarity="uncommon"),
+    "lantern": Item("Фонарь зарницы", 34, "charm", "ward", 3, stats=(("luck", 3),), rarity="uncommon"),
+    "tideblade": Item("Клинок прилива", 64, "weapon", "force", 5, two_handed=True, stats=(("wit", 2),), rarity="epic"),
     "cache": Item("Опечатанный ларец", 12),
-    "rare_cache": Item("Редкий ларец", 18),
-    "epic_cache": Item("Эпический ларец", 28),
+    "rare_cache": Item("Редкий ларец", 18, rarity="rare"),
+    "epic_cache": Item("Эпический ларец", 28, rarity="epic"),
+    "buckler": _gear("Камышовый баклер", "common", "offhand", stats=(("wit", 2),), armor=1),
+    "knotted_charm": _gear("Узел проводника", "common", "charm", stats=(("wit", 1), ("luck", 3))),
+    "salt_mace": _gear("Булава солевара", "uncommon", "weapon", stats=(("force", 4), ("ward", 2))),
+    "reed_coat": _gear("Куртка тростниковых троп", "uncommon", "armor", stats=(("wit", 3), ("luck", 2)), armor=2),
+    "copper_spindle": _gear("Медное веретено", "uncommon", "charm", stats=(("ward", 3), ("endurance", 3))),
+    "storm_harpoon": _gear("Гарпун штормов", "rare", "weapon", stats=(("force", 5), ("endurance", 3)), two_handed=True),
+    "glass_bow": _gear("Лук стеклянной цапли", "rare", "weapon", stats=(("wit", 5), ("luck", 3)), two_handed=True),
+    "beacon_robe": _gear("Мантия маячника", "rare", "armor", stats=(("ward", 4), ("endurance", 3)), armor=2),
+    "reef_shield": _gear("Щит рифового стража", "rare", "offhand", stats=(("force", 3), ("endurance", 3)), armor=3),
+    "echo_staff": _gear("Посох глубинного эха", "epic", "weapon", stats=(("ward", 7), ("wit", 3)), two_handed=True),
+    "storm_mail": _gear("Кольчуга громового створа", "epic", "armor", stats=(("force", 4), ("endurance", 5)), armor=4),
+    "lucky_compass": _gear("Компас попутного ветра", "epic", "charm", stats=(("wit", 4), ("luck", 7))),
+    "sunken_aegis": _gear("Эгида затонувшего маяка", "legendary", "offhand", stats=(("force", 4), ("ward", 4), ("endurance", 5)), armor=5),
+    "dawn_scepter": _gear("Скипетр первого рассвета", "legendary", "weapon", stats=(("ward", 9), ("luck", 5)), two_handed=True),
+    "kelp_tonic": Item("Отвар морской травы", _RARITY_PRICE["uncommon"] + 17 // 2, heal=17, rarity="uncommon"),
+    "sun_dew": Item("Флакон солнечной росы", _RARITY_PRICE["epic"] + 42 // 2, heal=42, rarity="epic"),
+    "reef_pearl": Item("Рифовая жемчужина", _RARITY_PRICE["rare"], rarity="rare"),
+    "storm_glass": Item("Грозовое стекло", _RARITY_PRICE["epic"], rarity="epic"),
 }
-SHOP = ("salve", "elixir", "spear", "sling", "coat", "lantern")
+SHOP = ("salve", "elixir", "spear", "sling", "coat", "lantern", "buckler", "kelp_tonic")
+_CHEST_LOOT = {
+    rarity: tuple(key for key, item in ITEMS.items() if item.rarity == rarity and key not in CHEST_ITEMS.values())
+    for rarity in RARITIES
+}
 RECIPES = {
     "salve": {"glowleaf": 2},
     "elixir": {"glowleaf": 2, "copper": 1},
@@ -123,6 +158,8 @@ RECIPES = {
     "glow_essence": {"glowleaf": 2},
     "ward_tonic": {"glow_essence": 1, "copper": 1},
     "field_balm": {"glow_essence": 1, "driftwood": 1},
+    "lucky_compass": {"storm_glass": 1, "reef_pearl": 1, "copper": 2},
+    "sun_dew": {"reef_pearl": 1, "glow_essence": 2},
 }
 RECIPE_STUDY_COSTS = {"ward_tonic": {"copper": 1}, "field_balm": {"driftwood": 1}}
 _STUDY_ACTIONS = {f"study_{recipe}": recipe for recipe in RECIPE_STUDY_COSTS}
@@ -198,6 +235,14 @@ def sell_price(key: str) -> int:
     return max(1, ITEMS[key].value // 2)
 
 
+def item_rarity(key: str) -> str:
+    return RARITIES[ITEMS[key].rarity]
+
+
+def item_group(key: str) -> str:
+    return "gear" if ITEMS[key].slot else "other"
+
+
 def set_loot_filter(player: dict, keys: list[str]) -> str:
     if len(keys) > len(ITEMS) or any(not isinstance(key, str) or key not in ITEMS for key in keys):
         raise RpgError("Выберите предметы из списка фильтра добычи.")
@@ -224,9 +269,10 @@ def credit_loot(player: dict, key: str, quantity: int = 1) -> str:
     proceeds = _credit_loot(player, key, quantity)
     name = ITEMS[key].name
     count = f" ×{quantity}" if quantity != 1 else ""
+    rarity = f" · {item_rarity(key)}" if ITEMS[key].rarity != "common" else ""
     if proceeds:
-        return f"Автопродажа: {name}{count}. Монеты +{proceeds}."
-    return f"В сумку добавлено: {name}{count}."
+        return f"Автопродажа: {name}{count}{rarity}. Монеты +{proceeds}."
+    return f"В сумку добавлено: {name}{count}{rarity}."
 
 
 def award(player: dict, xp: int, coins: int, loot: str | None = None) -> str:
@@ -569,6 +615,19 @@ def rest_action(
     return f"Привал начат. {_rest_progress(player, rest, now)}"
 
 
+def chest_odds(rarity: str) -> str:
+    return " · ".join(f"{RARITIES[tier]} {chance}%" for tier, chance in zip(RARITIES, _CHEST_RULES[rarity].odds) if chance)
+
+
+def _roll_chest(rules: ChestRules, rng) -> str:
+    roll = rng.randint(1, 100)
+    for rarity, chance in zip(RARITIES, rules.odds):
+        if roll <= chance:
+            return rng.choice(_CHEST_LOOT[rarity])
+        roll -= chance
+    raise ValueError("Вероятности ларца должны составлять 100%.")
+
+
 def _open_chest(player: dict, rarity: str, quantity: int, rng) -> str:
     rules = _CHEST_RULES.get(rarity)
     if rules is None:
@@ -580,7 +639,7 @@ def _open_chest(player: dict, rarity: str, quantity: int, rng) -> str:
         raise RpgError(f"В сумке ларцов «{ITEMS[rules.item_key].name}»: {available}. Нужно: {quantity}.")
 
     # Сначала готовим всю добычу. При ошибке партия ларцов остаётся в сумке.
-    loot = Counter(rng.choice(rules.loot) for _ in range(quantity))
+    loot = Counter(_roll_chest(rules, rng) for _ in range(quantity))
     _remove_item(player, rules.item_key, quantity)
     if rarity == "normal" and quantity == 1:
         return "Печать на ларце снята. " + award(player, 0, rules.coins, next(iter(loot)))
@@ -591,7 +650,7 @@ def _open_chest(player: dict, rarity: str, quantity: int, rng) -> str:
     sold = []
     proceeds = 0
     for key, count in loot.items():
-        description = f"{ITEMS[key].name} ×{count}"
+        description = f"{ITEMS[key].name} ×{count} · {item_rarity(key)}"
         payout = _credit_loot(player, key, count)
         if payout:
             sold.append(description)
@@ -745,7 +804,7 @@ def choices(action: str) -> dict[str, str]:
     if action == "buy":
         return {key: f"{ITEMS[key].name} ({ITEMS[key].value} монет)" for key in SHOP}
     if action == "sell":
-        return {key: f"{item.name} (+{sell_price(key)} монет)" for key, item in ITEMS.items()}
+        return {key: f"{item.name} · {item_rarity(key)} · +{sell_price(key)} мон." for key, item in ITEMS.items()}
     if action == "equip":
         return {
             key: f"{item.name} (двуручное)" if item.two_handed else item.name
@@ -932,10 +991,21 @@ def equipment_lines(player: dict, *, by_location: bool = False) -> list[str]:
     return equipped
 
 
-def inventory(player: dict) -> str:
+def inventory_page_count(player: dict) -> int:
+    return max(1, math.ceil(len(player["inventory"]) / INVENTORY_PAGE_SIZE))
+
+
+def inventory(player: dict, page: int = 0) -> str:
+    count = inventory_page_count(player)
+    page = max(0, min(page, count - 1))
+    entries = sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name)
+    start = INVENTORY_PAGE_SIZE * page
     bag = []
-    for key, count in sorted(player["inventory"].items(), key=lambda pair: ITEMS[pair[0]].name):
+    for key, quantity in entries[start:start + INVENTORY_PAGE_SIZE]:
         item = ITEMS[key]
         location = f" · {equipment_location(item)} · {equipment_bonus_text(item)}" if item.slot else ""
-        bag.append(f"• {item.name} ×{count} (`{key}`){location}")
-    return "\n".join(["**Сумка**", *(bag or ["В сумке пусто."]), "", "**Экипировка**", *equipment_lines(player)])
+        bag.append(f"• {item.name} ×{quantity} · {item_rarity(key)}{location}")
+        if key in _CHEST_ITEM_TYPES:
+            bag.append(f"  {chest_odds(_CHEST_ITEM_TYPES[key])}")
+    heading = f"**Сумка** · {page + 1}/{count}" if count > 1 else "**Сумка**"
+    return "\n".join([heading, *(bag or ["В сумке пусто."]), "", "**Экипировка**", *equipment_lines(player)])

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import disnake
 
 from app.modules.cogs.rpg_commands import RpgCommands
-from app.modules.rpg_game import ROLES
+from app.modules.rpg_game import ITEMS, ROLES
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -123,6 +123,28 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Монеты: **18**", panel["content"])
         self.assertNotIn("salve", self.player["inventory"])
 
+    async def test_full_catalog_fits_inventory_pages_and_trade_menus(self):
+        home = await self.create_from_profile()
+        self.player["inventory"] = dict.fromkeys(ITEMS, 1)
+        pack = (await self.click(home, "Сумка")).edit_original_response.await_args.kwargs["view"]
+        pages = [pack.text]
+        while any(getattr(item, "label", None) == "Следующая →" for item in pack.children):
+            pack = (await self.click(pack, "Следующая →")).edit_original_response.await_args.kwargs["view"]
+            pages.append(pack.text)
+        self.assertEqual(len(pages), 4)
+        self.assertTrue(all(len(page) < 2000 for page in pages))
+        self.assertTrue(all(f"{item.name} ×1" in "\n".join(pages) for item in ITEMS.values()))
+
+        trade = await self.open_menu(RpgCommands.rpg_trade)
+        sale_pickers = [item for item in trade.children if getattr(item, "placeholder", "").startswith("Продать в лавку")]
+        self.assertTrue(all(len(item.options) <= 25 for item in sale_pickers))
+        self.assertEqual({option.value for item in sale_pickers for option in item.options}, set(ITEMS))
+        exchange = (await self.click(trade, "Предложить обмен")).edit_original_response.await_args.kwargs["view"]
+        result = await self.select(exchange, "Категория предмета взамен", "gear")
+        exchange = result.edit_original_response.await_args.kwargs["view"]
+        form = (await self.click(exchange, "Выбрать предметы")).response.send_modal.await_args.args[0]
+        self.assertIn("dawn_scepter", {option.value for option in form.components[3].component.options})
+
     async def test_adventure_returns_to_world_and_loot_opens_in_profile(self):
         await self.create_from_profile()
         world = await self.open_menu(RpgCommands.rpg_world)
@@ -180,7 +202,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.defer.assert_awaited_once_with(with_message=True, ephemeral=True)
         shop = interaction.edit_original_response.await_args
         self.assertIn("Монеты: **14**", shop.args[0])
-        self.assertIn("**Штормовой плащ** · 28 мон.\nКорпус · Защита +2, Выносливость +3", shop.args[0])
+        self.assertIn("**Штормовой плащ** · 28 мон. · Обычный\nКорпус · Защита +2, Выносливость +3", shop.args[0])
         self.assertIn("Сейчас: пусто\n> Если надеть: Защита +2, Выносливость +3", shop.args[0])
         picker = next(item for item in shop.kwargs["view"].children if getattr(item, "placeholder", None) == "Выберите товар")
         self.assertIn("Полевая мазь · 8 мон.", {option.label for option in picker.options})
@@ -239,7 +261,11 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         )
         for label, values, function, args, kwargs in scenarios:
             with self.subTest(label=label), patch(f"app.modules.rpg_forms.{function}", new_callable=AsyncMock) as launch:
-                form = (await self.click(deals, label)).response.send_modal.await_args.args[0]
+                opening = await self.click(deals, label)
+                if label == "Предложить обмен":
+                    setup = opening.edit_original_response.await_args.kwargs["view"]
+                    opening = await self.click(setup, "Выбрать предметы")
+                form = opening.response.send_modal.await_args.args[0]
                 submit = self.interaction()
                 submit.values = values
                 submit.resolved_values = {"member": [member]}

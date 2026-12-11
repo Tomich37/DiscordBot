@@ -10,7 +10,7 @@ from app.modules.interaction_response import defer_interaction, send_interaction
 from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import (
     ATTRIBUTES, ITEMS, SHOP, RpgError, _add_item, act,
-    armor_bonus, equipment_bonus_text, equipment_location, equipment_replaced_slots, item_attributes,
+    armor_bonus, equipment_bonus_text, equipment_location, equipment_replaced_slots, item_attributes, item_rarity,
 )
 
 
@@ -24,12 +24,15 @@ MARKET_PRICES = {
     "lantern": 38,
     "tideblade": 75,
     "rare_cache": 32,
+    **{key: ITEMS[key].value for key in ("kelp_tonic", "reef_shield", "copper_spindle", "storm_mail", "lucky_compass")},
 }
 _ASSORTMENTS = (
     ("ward_tonic", "beacon_shard", "tide_shield"),
     ("field_balm", "glow_essence", "rare_cache"),
     ("ward_tonic", "lantern", "rare_cache"),
     ("field_balm", "beacon_shard", "tideblade"),
+    ("kelp_tonic", "reef_shield", "lucky_compass"),
+    ("glow_essence", "copper_spindle", "storm_mail"),
 )
 _NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
 
@@ -114,9 +117,10 @@ class MarketLauncher(_PersonalMarketView):
         options = []
         for key in SHOP:
             item = ITEMS[key]
-            hint = _equipment_comparison(None, key) if item.slot else f"Расходник · лечит до {item.heal} здоровья"
+            summary = _equipment_comparison(None, key) if item.slot else f"Лечит до {item.heal} здоровья"
+            hint = f"{item_rarity(key)} · {summary}"
             options.append(disnake.SelectOption(
-                label=f"{item.name} · {item.value} мон.", value=key, default=key == selected, description=hint,
+                label=f"{item.name} · {item.value} мон.", value=key, default=key == selected, description=hint[:100],
             ))
         picker = disnake.ui.StringSelect(placeholder="Выберите товар", row=0, disabled=player is None, options=options)
         picker.callback = self._select_product
@@ -138,7 +142,7 @@ class MarketLauncher(_PersonalMarketView):
             lines.extend(("", notice))
         for key in SHOP:
             item = ITEMS[key]
-            lines.extend(("", f"**{item.name}** · {item.value} мон."))
+            lines.extend(("", f"**{item.name}** · {item.value} мон. · {item_rarity(key)}"))
             if item.slot:
                 lines.append(_equipment_comparison(player, key))
             else:
@@ -215,10 +219,15 @@ class MarketView(_PersonalMarketView):
 
     def description(self) -> str:
         ends_at = (self.rotation + 1) * ROTATION_SECONDS
+        goods = []
+        for key in market_goods(self.guild_id, self.rotation):
+            item = ITEMS[key]
+            summary = f" · {equipment_bonus_text(item)}" if item.slot else ""
+            goods.append(f"• **{item.name}** · {item_rarity(key)}{summary}")
         return (
             "**Странствующий торговец**\n"
             f"Ассортимент сменится <t:{ends_at}:R>. Можно купить по одному экземпляру каждого товара. "
-            "Чтобы купить, нажмите кнопку с названием и ценой."
+            "Чтобы купить, нажмите кнопку с названием и ценой.\n\n" + "\n".join(goods)
         )
 
     def _purchase_callback(self, item_key: str, button: disnake.ui.Button):

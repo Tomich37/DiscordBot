@@ -91,7 +91,7 @@ class MarketPanelTests(unittest.IsolatedAsyncioTestCase):
         view = reply["view"]
         picker = next(item for item in view.children if isinstance(item, disnake.ui.StringSelect))
         self.assertEqual({option.label for option in picker.options}, {f"{ITEMS[key].name} · {ITEMS[key].value} мон." for key in SHOP})
-        self.assertEqual(next(option.description for option in picker.options if option.value == "coat"), "Корпус · Защита +2, Выносливость +3")
+        self.assertEqual(next(option.description for option in picker.options if option.value == "coat"), "Обычный · Корпус · Защита +2, Выносливость +3")
         inter.values = ["salve"]
         await picker.callback(inter)
         storage.mutate.assert_not_awaited()

@@ -468,8 +468,13 @@ async def main():
         msg_handler = Messages(logger, pybot, message)
         await msg_handler.process_message()
 
-    await load_cogs(pybot)
-    await pybot.start(MAIN_TOKEN)
+    try:
+        await load_cogs(pybot)
+        await pybot.start(MAIN_TOKEN)
+    finally:
+        # HTTP-сессия создаётся ещё до подключения к Discord.
+        if not pybot.is_closed():
+            await pybot.close()
 
 if __name__ == "__main__":
     asyncio.run(main())

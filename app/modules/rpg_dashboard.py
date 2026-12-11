@@ -31,6 +31,7 @@ _DIFFICULTY_HINTS = {
     "normal": "Обычный риск и награда",
     "hard": "Больше риска, выше награда, шанс редкого ларца",
 }
+_DEAL_GROUPS = {"gear": "Снаряжение", "other": "Другие предметы"}
 
 
 async def open_dashboard(inter, storage, expedition, quest, rest, solo, *, page="home"):
@@ -58,9 +59,9 @@ class Dashboard(disnake.ui.View):
         if notice:
             self.text = f"{notice}\n\n{self.text}"
 
-    def _button(self, label, action, *, primary=False):
+    def _button(self, label, action, *, primary=False, row=None):
         style = disnake.ButtonStyle.primary if primary else disnake.ButtonStyle.secondary
-        button = disnake.ui.Button(label=label, style=style)
+        button = disnake.ui.Button(label=label, style=style, row=row)
 
         async def click(inter):
             await self._handle(inter, action)
@@ -108,7 +109,9 @@ class Dashboard(disnake.ui.View):
             self._button("К миру", "world")
             self._picker("Маршрут экспедиции", EXPEDITION_ROUTES, "expedition", row=1)
             return "**Экспедиция**\nОткройте сохранённую карту или выберите маршрут новой вылазки."
-        if page == "pack":
+        if page == "pack" or page.startswith("pack:"):
+            count = rpg_game.inventory_page_count(player)
+            current = min(int(page.split(":")[1]) if ":" in page else 0, count - 1)
             self._button("Снаряжение", "gear")
             self._button("Рецепты", "recipes")
             self._button("Фильтр добычи", "filter")
@@ -119,7 +122,11 @@ class Dashboard(disnake.ui.View):
                 self._button("Открыть ларцы", "form:chest", primary=True)
             self._button("К герою", "home")
             self._picker("Использовать расходник", rpg_game.action_choices(player, "use"), "use", row=1, game_action=True, page=page)
-            return rpg_game.inventory(player)
+            if current > 0:
+                self._button("← Предыдущая", f"pack:{current - 1}", row=2)
+            if current + 1 < count:
+                self._button("Следующая →", f"pack:{current + 1}", row=2)
+            return rpg_game.inventory(player, current)
         if page == "recipes":
             self._button("К сумке", "pack")
             self._picker("Изготовить или изучить рецепт", rpg_game.action_choices(player, "craft"), "craft", row=1, game_action=True, page=page)
@@ -137,10 +144,33 @@ class Dashboard(disnake.ui.View):
             self._button("Перевести монеты", "form:transfer")
             sale_items = rpg_game.action_choices(player, "sell")
             if sale_items:
-                self._button("Предложить обмен", "form:exchange")
-                self._button("Предложить продажу", "form:sale")
-                self._picker("Продать в лавку", sale_items, "sell", row=1, game_action=True, page=page)
+                self._button("Предложить обмен", "exchange:all:other")
+                if len(sale_items) <= 25:
+                    self._button("Предложить продажу", "form:sale")
+                    self._picker("Продать в лавку", sale_items, "sell", row=1, game_action=True, page=page)
+                else:
+                    self._button("Предложить продажу", "sale_groups")
+                    for row, (group, label) in enumerate(_DEAL_GROUPS.items(), start=1):
+                        options = {key: text for key, text in sale_items.items() if rpg_game.item_group(key) == group}
+                        self._picker(f"Продать в лавку · {label.lower()}", options, "sell", row=row, game_action=True, page=page)
             return f"**Торговля**\nМонеты: **{player['coins']}**."
+        if page == "sale_groups":
+            self._button("К торговле", "trade")
+            for group, label in _DEAL_GROUPS.items():
+                self._button(label, f"form:sale:{group}")
+            return "**Продажа игроку**\nВыберите категорию товара."
+        if page.startswith("exchange:"):
+            _, offer, request = page.split(":")
+            offers = rpg_game.action_choices(player, "sell")
+            self._button("К торговле", "trade")
+            if not offers:
+                return "**Обмен**\nВ сумке пока нет предметов для обмена."
+            if len(offers) > 25:
+                offer = "gear" if offer == "all" else offer
+                self._picker("Категория предмета из сумки", _DEAL_GROUPS, f"exchange_offer:{request}", row=1)
+            self._picker("Категория предмета взамен", _DEAL_GROUPS, f"exchange_request:{offer}", row=2)
+            self._button("Выбрать предметы", f"form:exchange:{offer}:{request}", primary=True)
+            return f"**Обмен**\nОтдаёте · {_DEAL_GROUPS.get(offer, 'Из сумки')}\nПолучаете · {_DEAL_GROUPS[request]}"
         if page == "talents":
             return self._talent_page(player)
         if page == "companion":
@@ -284,7 +314,8 @@ class Dashboard(disnake.ui.View):
             item = rpg_game.ITEMS[key]
             location = rpg_game.equipment_location(item)
             wear.append(disnake.SelectOption(
-                label=item.name, value=key, description=f"{location} · {rpg_game.equipment_bonus_text(item)}",
+                label=item.name, value=key,
+                description=f"{location} · {rpg_game.equipment_bonus_text(item)} · {rpg_game.item_rarity(key)}"[:100],
             ))
         remove = [
             disnake.SelectOption(
@@ -340,7 +371,8 @@ class Dashboard(disnake.ui.View):
             await inter.response.send_modal(CreateHero(self))
             return
         if action.startswith("form:"):
-            await inter.response.send_modal(ActionForm(self, action.split(":")[1], self.player))
+            _, form, *groups = action.split(":")
+            await inter.response.send_modal(ActionForm(self, form, self.player, *groups))
             return
 
         launch, _, route = action.partition(":")
@@ -383,6 +415,12 @@ class Dashboard(disnake.ui.View):
             elif action.startswith("chest:"):
                 rarity = action.split(":", 1)[1]
                 page, notice = "pack", await self._play(lambda player: rpg_game.act(player, "chest", rarity))
+            elif launch == "exchange_offer":
+                request, offer = route.split(":")
+                page = f"exchange:{offer}:{request}"
+            elif launch == "exchange_request":
+                offer, request = route.split(":")
+                page = f"exchange:{offer}:{request}"
             elif action in {"companion_send", "companion_collect", "ability"}:
                 page = "talents" if action == "ability" else "companion"
                 notice = await self._play(lambda player: rpg_game.act(player, action))
