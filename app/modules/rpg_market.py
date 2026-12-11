@@ -4,13 +4,15 @@ import asyncio
 import random
 import time
 from collections import Counter
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import disnake
 
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_channel import allow_component
 from app.modules.rpg_game import (
-    ATTRIBUTES, ITEMS, SHOP, RpgError, _add_item, act,
+    ATTRIBUTES, ITEMS, SHOP_BASICS, SHOP_EQUIPMENT, RpgError, _add_item, act,
     armor_bonus, equipment_bonus_text, equipment_location, equipment_replaced_slots, item_attributes, item_rarity,
 )
 
@@ -29,6 +31,33 @@ MARKET_PRICES = {
 }
 _NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
 _MERCHANT_GONE = "Странствующий торговец уже ушёл. Дождитесь следующего визита."
+_SHOP_TIMEZONE = ZoneInfo("Asia/Tomsk")
+_SHOP_UPDATED = "Ассортимент обновился. Выберите товар из нового списка."
+
+
+def shop_day(now: float | None = None) -> date:
+    return datetime.fromtimestamp(time.time() if now is None else now, _SHOP_TIMEZONE).date()
+
+
+def daily_shop_goods(guild_id: int, day: date) -> tuple[str, ...]:
+    # Дата и сервер задают витрину. Покупки и перезапуски её не меняют.
+    rng = random.Random(f"{guild_id}:{day.isoformat()}")
+    uncommon_count = 1 + (day.toordinal() + guild_id) % 2
+    return (
+        *rng.sample(SHOP_EQUIPMENT["common"], 2),
+        *rng.sample(SHOP_EQUIPMENT["uncommon"], uncommon_count),
+    )
+
+
+def buy_shop_item(
+    player: dict, guild_id: int, day: date, item_key: str, *, now: float | None = None,
+) -> str:
+    if item_key not in SHOP_BASICS:
+        if day != shop_day(now):
+            raise RpgError(_SHOP_UPDATED)
+        if item_key not in daily_shop_goods(guild_id, day):
+            raise RpgError("Этого товара нет в сегодняшнем ассортименте.")
+    return act(player, "buy", item_key)
 
 
 def market_goods(guild_id: int, ends_at: int) -> tuple[str, ...]:
@@ -98,20 +127,23 @@ class MarketLauncher(_PersonalMarketView):
     def __init__(self, storage, guild_id: int, author_id: int, player: dict | None, selected: str | None = None):
         super().__init__(storage, guild_id, author_id)
         self.lock = asyncio.Lock()
-        self.selected = selected
+        self.day = shop_day()
+        self.daily_goods = daily_shop_goods(guild_id, self.day)
+        self.goods = (*SHOP_BASICS, *self.daily_goods)
+        self.selected = selected if selected in self.goods else None
         options = []
-        for key in SHOP:
+        for key in self.goods:
             item = ITEMS[key]
             summary = _equipment_comparison(None, key) if item.slot else f"Лечит до {item.heal} здоровья"
             hint = f"{item_rarity(key)} · {summary}"
             options.append(disnake.SelectOption(
-                label=f"{item.name} · {item.value} мон.", value=key, default=key == selected, description=hint[:100],
+                label=f"{item.name} · {item.value} мон.", value=key, default=key == self.selected, description=hint[:100],
             ))
         picker = disnake.ui.StringSelect(placeholder="Выберите товар", row=0, disabled=player is None, options=options)
         picker.callback = self._select_product
         self.add_item(picker)
-        if selected is not None and player is not None:
-            item = ITEMS[selected]
+        if self.selected is not None and player is not None:
+            item = ITEMS[self.selected]
             button = disnake.ui.Button(
                 label=f"Купить: {item.name} · {item.value} мон.",
                 style=disnake.ButtonStyle.primary,
@@ -125,7 +157,12 @@ class MarketLauncher(_PersonalMarketView):
         lines = ["**Лавка**", status]
         if notice:
             lines.extend(("", notice))
-        for key in SHOP:
+        refresh_at = datetime.combine(self.day + timedelta(days=1), datetime.min.time(), _SHOP_TIMEZONE)
+        for key in self.goods:
+            if key == SHOP_BASICS[0]:
+                lines.extend(("", "**Всегда в продаже**"))
+            if key == self.daily_goods[0]:
+                lines.extend(("", f"**Товары дня** · обновление <t:{int(refresh_at.timestamp())}:R>"))
             item = ITEMS[key]
             lines.extend(("", f"**{item.name}** · {item.value} мон. · {item_rarity(key)}"))
             if item.slot:
@@ -136,12 +173,15 @@ class MarketLauncher(_PersonalMarketView):
 
     async def _refresh(self, inter, selected, notice=None):
         player = await self.storage.get(self.guild_id, self.author_id)
+        if selected not in SHOP_BASICS and selected is not None and self.day != shop_day():
+            selected = None
+            notice = notice or _SHOP_UPDATED
         view = MarketLauncher(self.storage, self.guild_id, self.author_id, player, selected)
         await inter.edit_original_response(content=view.description(player, notice), view=view)
 
     async def _select_product(self, inter: disnake.MessageInteraction) -> None:
         values = inter.values or []
-        if len(values) != 1 or values[0] not in SHOP:
+        if len(values) != 1 or values[0] not in self.goods:
             await inter.response.send_message("Выберите товар из списка.", ephemeral=True)
             return
         if await defer_interaction(inter, inter.bot.logger, "выбора товара в лавке RPG", with_message=False):
@@ -158,7 +198,8 @@ class MarketLauncher(_PersonalMarketView):
                 return
             try:
                 result = await self.storage.mutate(
-                    self.guild_id, self.author_id, lambda player: act(player, "buy", self.selected),
+                    self.guild_id, self.author_id,
+                    lambda player: buy_shop_item(player, self.guild_id, self.day, self.selected),
                 )
             except RpgError as error:
                 result = str(error)

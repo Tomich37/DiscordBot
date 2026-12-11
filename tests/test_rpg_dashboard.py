@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import disnake
 
 from app.modules.cogs.rpg_commands import RpgCommands
-from app.modules.rpg_game import ITEMS, ROLES
+from app.modules.rpg_game import ITEMS, ROLES, equipment_bonus_text, equipment_location
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -202,9 +202,15 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.defer.assert_awaited_once_with(with_message=True, ephemeral=True)
         shop = interaction.edit_original_response.await_args
         self.assertIn("Монеты: **14**", shop.args[0])
-        self.assertIn("**Штормовой плащ** · 28 мон. · Обычный\nКорпус · Защита +2, Выносливость +3", shop.args[0])
-        self.assertIn("Сейчас: пусто\n> Если надеть: Защита +2, Выносливость +3", shop.args[0])
-        picker = next(item for item in shop.kwargs["view"].children if getattr(item, "placeholder", None) == "Выберите товар")
+        self.assertIn("**Товары дня**", shop.args[0])
+        view = shop.kwargs["view"]
+        gear = ITEMS[view.daily_goods[0]]
+        self.assertIn(
+            f"**{gear.name}** · {gear.value} мон. · Обычный\n{equipment_location(gear)} · {equipment_bonus_text(gear)}",
+            shop.args[0],
+        )
+        self.assertIn("Сейчас: пусто\n> Если надеть:", shop.args[0])
+        picker = next(item for item in view.children if getattr(item, "placeholder", None) == "Выберите товар")
         self.assertIn("Полевая мазь · 8 мон.", {option.label for option in picker.options})
         self.assertNotIn(interaction.id, self.bot._deferred_interactions)
 

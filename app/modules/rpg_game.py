@@ -143,7 +143,12 @@ ITEMS = {
     "reef_pearl": Item("Рифовая жемчужина", _RARITY_PRICE["rare"], rarity="rare"),
     "storm_glass": Item("Грозовое стекло", _RARITY_PRICE["epic"], rarity="epic"),
 }
-SHOP = ("salve", "elixir", "spear", "sling", "coat", "lantern", "buckler", "kelp_tonic")
+SHOP_BASICS = ("salve", "elixir")
+SHOP_EQUIPMENT = {
+    rarity: tuple(key for key, item in ITEMS.items() if item.slot and item.rarity == rarity)
+    for rarity in ("common", "uncommon")
+}
+SHOP = (*SHOP_BASICS, *SHOP_EQUIPMENT["common"], *SHOP_EQUIPMENT["uncommon"])
 _CHEST_LOOT = {
     rarity: tuple(key for key, item in ITEMS.items() if item.rarity == rarity and key not in CHEST_ITEMS.values())
     for rarity in RARITIES
