@@ -202,6 +202,16 @@ class RpgGuildSettings(Base):
     channel_id = Column(BigInteger, nullable=True)
 
 
+class RpgMerchantVisit(Base):
+    __tablename__ = "rpg_merchant_visits"
+
+    guild_id = Column(BigInteger, primary_key=True)
+    next_at = Column(BigInteger, nullable=False)
+    ends_at = Column(BigInteger, nullable=True)
+    channel_id = Column(BigInteger, nullable=True)
+    message_id = Column(BigInteger, nullable=True)
+
+
 class AlchemyPlayer(Base):
     __tablename__ = "alchemy_players"
     __table_args__ = (

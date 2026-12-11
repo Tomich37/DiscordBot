@@ -1,6 +1,7 @@
 """Лавка и странствующий торговец для героев."""
 
 import asyncio
+import random
 import time
 from collections import Counter
 
@@ -14,63 +15,47 @@ from app.modules.rpg_game import (
 )
 
 
-ROTATION_SECONDS = 4 * 60 * 60
-MARKET_PRICES = {
-    "ward_tonic": 16,
-    "field_balm": 16,
-    "glow_essence": 9,
-    "beacon_shard": 21,
-    "tide_shield": 27,
-    "lantern": 38,
-    "tideblade": 75,
-    "rare_cache": 32,
-    **{key: ITEMS[key].value for key in ("kelp_tonic", "reef_shield", "copper_spindle", "storm_mail", "lucky_compass")},
-}
 _ASSORTMENTS = (
-    ("ward_tonic", "beacon_shard", "tide_shield"),
-    ("field_balm", "glow_essence", "rare_cache"),
-    ("ward_tonic", "lantern", "rare_cache"),
-    ("field_balm", "beacon_shard", "tideblade"),
-    ("kelp_tonic", "reef_shield", "lucky_compass"),
-    ("glow_essence", "copper_spindle", "storm_mail"),
+    ("kelp_tonic", "reef_shield", "storm_harpoon"),
+    ("glow_essence", "copper_spindle", "glass_bow"),
+    ("rare_cache", "beacon_robe", "echo_staff"),
+    ("sun_dew", "lucky_compass", "tideblade"),
+    ("beacon_shard", "storm_mail", "glass_bow"),
+    ("rare_cache", "reef_shield", "echo_staff"),
 )
+MARKET_PRICES = {
+    key: (ITEMS[key].value * 13 + 9) // 10
+    for assortment in _ASSORTMENTS for key in assortment
+}
 _NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
+_MERCHANT_GONE = "Странствующий торговец уже ушёл. Дождитесь следующего визита."
 
 
-def market_rotation(now: float) -> int:
-    return int(now // ROTATION_SECONDS)
-
-
-def market_goods(guild_id: int, rotation: int) -> tuple[str, ...]:
-    # Сервер получает один и тот же ассортимент после перезапуска.
-    offset = guild_id ^ (guild_id >> 22)
-    return _ASSORTMENTS[(rotation + offset) % len(_ASSORTMENTS)]
-
-
-def purchased_goods(player: dict, rotation: int) -> set[str]:
-    purchases = player.get("market_purchases", {})
-    return set(purchases["items"]) if purchases.get("rotation") == rotation else set()
+def market_goods(guild_id: int, ends_at: int) -> tuple[str, ...]:
+    # Ассортимент текущего визита переживает перезапуск бота.
+    return random.Random(guild_id ^ ends_at).choice(_ASSORTMENTS)
 
 
 def buy_market_item(
-    player: dict, guild_id: int, rotation: int, item_key: str, *, now: float | None = None,
+    player: dict, guild_id: int, ends_at: int, item_key: str, *, now: float | None = None,
 ) -> str:
     """Проверяет предложение и проводит покупку под блокировкой персонажа."""
     now = time.time() if now is None else now
-    if rotation != market_rotation(now):
-        raise RpgError("Ассортимент уже сменился. Откройте торговца заново через `/rpg trade` → «Лавка».")
-    if item_key not in market_goods(guild_id, rotation):
+    if now >= ends_at:
+        raise RpgError(_MERCHANT_GONE)
+    if item_key not in market_goods(guild_id, ends_at):
         raise RpgError("Этого товара нет в текущем ассортименте.")
-    purchased = purchased_goods(player, rotation)
+    purchases = player.get("market_purchases", {})
+    purchased = set(purchases["items"]) if purchases.get("ends_at") == ends_at else set()
     if item_key in purchased:
-        raise RpgError("Вы уже купили этот товар в текущей ротации.")
+        raise RpgError("Вы уже купили этот товар во время этого визита.")
     price = MARKET_PRICES[item_key]
     if player["coins"] < price:
         raise RpgError(f"Для покупки нужно {price} монет, у вас {player['coins']}.")
 
     player["coins"] -= price
     _add_item(player, item_key)
-    player["market_purchases"] = {"rotation": rotation, "items": sorted(purchased | {item_key})}
+    player["market_purchases"] = {"ends_at": ends_at, "items": sorted(purchased | {item_key})}
     return f"Куплено: **{ITEMS[item_key].name}**. Потрачено монет: {price}."
 
 
@@ -181,20 +166,6 @@ class MarketLauncher(_PersonalMarketView):
             self.stop()
             await self._refresh(inter, self.selected, result)
 
-    @disnake.ui.button(label="Странствующий торговец", style=disnake.ButtonStyle.secondary, row=1)
-    async def show_market(self, button: disnake.ui.Button, inter: disnake.MessageInteraction) -> None:
-        if not await defer_interaction(
-            inter, inter.bot.logger, "открытия странствующего торговца", with_message=True, ephemeral=True
-        ):
-            return
-        player = await self.storage.get(self.guild_id, self.author_id)
-        if player is None:
-            await inter.edit_original_response(content=_NO_CHARACTER)
-            return
-        rotation = market_rotation(time.time())
-        view = MarketView(self.storage, self.guild_id, self.author_id, rotation, purchased_goods(player, rotation))
-        await inter.edit_original_response(content=view.description(), view=view)
-
 
 async def open_shop(inter, storage) -> None:
     player = await storage.get(inter.guild_id, inter.author.id)
@@ -202,61 +173,45 @@ async def open_shop(inter, storage) -> None:
     await send_interaction_response(inter, view.description(player), view=view, ephemeral=True)
 
 
-class MarketView(_PersonalMarketView):
-    def __init__(self, storage, guild_id: int, author_id: int, rotation: int, purchased: set[str]):
-        super().__init__(storage, guild_id, author_id)
-        self.rotation = rotation
-        self.purchased = purchased
-        self.lock = asyncio.Lock()
-        for item_key in market_goods(guild_id, rotation):
-            button = disnake.ui.Button(
-                label=f"{ITEMS[item_key].name} · {MARKET_PRICES[item_key]} мон.",
-                style=disnake.ButtonStyle.primary,
-                disabled=item_key in purchased,
-            )
-            button.callback = self._purchase_callback(item_key, button)
-            self.add_item(button)
+def merchant_offer(guild_id: int, ends_at: int) -> tuple[str, disnake.ui.ActionRow]:
+    buttons = disnake.ui.ActionRow()
+    lines = [
+        "**Странствующий торговец**",
+        f"Уйдёт <t:{ends_at}:R>. Каждый товар можно купить один раз за визит.",
+    ]
+    for key in market_goods(guild_id, ends_at):
+        item = ITEMS[key]
+        price = MARKET_PRICES[key]
+        lines.extend(("", f"**{item.name}** · {price} мон. · {item_rarity(key)}"))
+        if item.slot:
+            lines.append(_equipment_comparison(None, key))
+        elif item.heal:
+            lines.append(f"Расходник · восстанавливает до {item.heal} здоровья.")
+        buttons.append_item(disnake.ui.Button(
+            label=f"Купить: {item.name} · {price} мон.",
+            style=disnake.ButtonStyle.primary,
+            custom_id=f"rpgmerchant:{ends_at}:{key}",
+        ))
+    return "\n".join(lines), buttons
 
-    def description(self) -> str:
-        ends_at = (self.rotation + 1) * ROTATION_SECONDS
-        goods = []
-        for key in market_goods(self.guild_id, self.rotation):
-            item = ITEMS[key]
-            summary = f" · {equipment_bonus_text(item)}" if item.slot else ""
-            goods.append(f"• **{item.name}** · {item_rarity(key)}{summary}")
-        return (
-            "**Странствующий торговец**\n"
-            f"Ассортимент сменится <t:{ends_at}:R>. Можно купить по одному экземпляру каждого товара. "
-            "Чтобы купить, нажмите кнопку с названием и ценой.\n\n" + "\n".join(goods)
+
+async def buy_from_merchant(inter, storage, ends_at: int, key: str) -> None:
+    if not await defer_interaction(
+        inter, inter.bot.logger, "покупки у странствующего торговца", with_message=True, ephemeral=True
+    ):
+        return
+    visit = await storage.get_merchant_visit(inter.guild_id)
+    if (
+        visit is None or visit.ends_at != ends_at or time.time() >= ends_at
+        or visit.channel_id != inter.channel_id or visit.message_id != inter.message.id
+    ):
+        await inter.edit_original_response(content=_MERCHANT_GONE)
+        return
+    try:
+        result = await storage.mutate(
+            inter.guild_id, inter.author.id,
+            lambda player: buy_market_item(player, inter.guild_id, ends_at, key),
         )
-
-    def _purchase_callback(self, item_key: str, button: disnake.ui.Button):
-        async def purchase(inter: disnake.MessageInteraction) -> None:
-            if not await defer_interaction(
-                inter, inter.bot.logger, "покупки у странствующего торговца", with_message=False
-            ):
-                return
-            async with self.lock:
-                try:
-                    result = await self.storage.mutate(
-                        self.guild_id, self.author_id,
-                        lambda player: buy_market_item(player, self.guild_id, self.rotation, item_key),
-                    )
-                except RpgError as error:
-                    if market_rotation(time.time()) != self.rotation:
-                        self.stop()
-                        await inter.edit_original_response(content=str(error), view=None)
-                    else:
-                        await inter.edit_original_response(content=f"{self.description()}\n\n{error}", view=self)
-                    return
-
-                if result is None:
-                    self.stop()
-                    await inter.edit_original_response(content=_NO_CHARACTER, view=None)
-                    return
-
-                self.purchased.add(item_key)
-                button.disabled = True
-                await inter.edit_original_response(content=f"{self.description()}\n\n{result}", view=self)
-
-        return purchase
+    except RpgError as error:
+        result = str(error)
+    await inter.edit_original_response(content=result or _NO_CHARACTER)

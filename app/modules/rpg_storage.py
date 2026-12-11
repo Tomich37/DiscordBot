@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app.modules.alchemy_connect import RpgGuildSettings, RpgPlayer
+from app.modules.alchemy_connect import RpgGuildSettings, RpgMerchantVisit, RpgPlayer
 
 if TYPE_CHECKING:
     from app.modules.async_database import AsyncDatabase
@@ -23,6 +23,24 @@ class RpgStorage:
         async with self._session() as session:
             settings = await session.get(RpgGuildSettings, guild_id)
             return settings.channel_id if settings is not None else None
+
+    async def merchant_guilds(self, guild_ids: list[int]) -> list[int]:
+        # Учитываем серверы с настройками RPG, персонажами или уже начатым расписанием.
+        eligible = select(RpgGuildSettings.guild_id).union(
+            select(RpgPlayer.guild_id), select(RpgMerchantVisit.guild_id)
+        ).subquery()
+        async with self._session() as session:
+            return list(await session.scalars(
+                select(eligible.c.guild_id).where(eligible.c.guild_id.in_(guild_ids))
+            ))
+
+    async def get_merchant_visit(self, guild_id: int) -> RpgMerchantVisit | None:
+        async with self._session() as session:
+            return await session.get(RpgMerchantVisit, guild_id)
+
+    async def save_merchant_visit(self, visit: RpgMerchantVisit) -> None:
+        async with self._session() as session, session.begin():
+            await session.merge(visit)
 
     async def set_channel(self, guild_id: int, channel_id: int | None) -> None:
         change = update(RpgGuildSettings).where(RpgGuildSettings.guild_id == guild_id).values(channel_id=channel_id)

@@ -7,11 +7,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
-from app.modules.alchemy_connect import RpgGuildSettings, RpgPlayer
+from app.modules.alchemy_connect import RpgGuildSettings, RpgMerchantVisit, RpgPlayer
 from app.modules.rpg_coin_transfer import transfer_coins
 from app.modules.rpg_expedition_game import expedition_action, expedition_panel
 from app.modules.rpg_game import RpgError, act, new_player, set_loot_filter
-from app.modules.rpg_market import MARKET_PRICES, ROTATION_SECONDS, buy_market_item, market_goods
+from app.modules.rpg_market import MARKET_PRICES, buy_market_item, market_goods
 from app.modules.rpg_solo_game import JOURNEY_KEY, journey_action, open_journey
 from app.modules.rpg_storage import RpgStorage
 from app.modules.rpg_trade import Trade
@@ -23,6 +23,7 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.engine = create_engine("sqlite:///:memory:")
         RpgPlayer.__table__.create(self.engine)
         RpgGuildSettings.__table__.create(self.engine)
+        RpgMerchantVisit.__table__.create(self.engine)
         self.session = sessionmaker(self.engine)
         self.storage = RpgStorage(SimpleNamespace(session_factory=self._session))
         self.addCleanup(self.engine.dispose)
@@ -44,6 +45,7 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
                 begin_nested=as_async_context(session.begin_nested),
                 flush=AsyncMock(side_effect=session.flush),
                 get=AsyncMock(side_effect=session.get),
+                merge=AsyncMock(side_effect=session.merge),
                 scalars=AsyncMock(side_effect=session.scalars),
                 execute=AsyncMock(side_effect=self._execute(session)),
             )
@@ -188,28 +190,42 @@ class RpgStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.storage.get(1, 4), buyer_after)
         self.assertEqual(await self.storage.get(1, 3), seller_before)
 
-    async def test_transferred_coins_can_fund_only_one_purchase_per_market_rotation(self):
+    async def test_transferred_coins_can_fund_only_one_purchase_per_merchant_visit(self):
         sender = new_player("Олег", "guardian")
-        sender["coins"] = 100
+        sender["coins"] = 140
         receiver = new_player("Мира", "scout")
         receiver["coins"] = 0
-        item = market_goods(1, 0)[0]
+        ends_at = 900
+        item = min(market_goods(1, ends_at), key=MARKET_PRICES.__getitem__)
         price = MARKET_PRICES[item]
         await self.storage.create(1, 2, sender)
         await self.storage.create(1, 3, receiver)
-        await self.storage.mutate_party(1, [2, 3], lambda players: transfer_coins(players, 2, 3, 80))
+        await self.storage.mutate_party(1, [2, 3], lambda players: transfer_coins(players, 2, 3, 120))
 
-        await self.storage.mutate(1, 3, lambda player: buy_market_item(player, 1, 0, item, now=0))
+        await self.storage.mutate(1, 3, lambda player: buy_market_item(player, 1, ends_at, item, now=0))
         after = await self.storage.get(1, 3)
-        self.assertEqual(after["coins"], 80 - price)
+        self.assertEqual(after["coins"], 120 - price)
         self.assertEqual(after["inventory"][item], 1)
         self.assertEqual((await self.storage.get(1, 2))["coins"], 20)
-        for timestamp in (1, ROTATION_SECONDS):
+        for timestamp in (1, ends_at):
             with self.assertRaises(RpgError):
                 await self.storage.mutate(
-                    1, 3, lambda player: buy_market_item(player, 1, 0, item, now=timestamp)
+                    1, 3, lambda player: buy_market_item(player, 1, ends_at, item, now=timestamp)
                 )
         self.assertEqual(await self.storage.get(1, 3), after)
+
+    async def test_merchant_schedule_is_saved_and_limited_to_rpg_guilds(self):
+        await self.storage.set_channel(1, 200)
+        await self.storage.create(2, 20, new_player("Мира", "scout"))
+        visit = RpgMerchantVisit(guild_id=3, next_at=3600, ends_at=600, channel_id=300, message_id=301)
+        await self.storage.save_merchant_visit(visit)
+        reopened = RpgStorage(SimpleNamespace(session_factory=self._session))
+        self.assertEqual(set(await reopened.merchant_guilds([1, 2, 3, 4])), {1, 2, 3})
+        restored = await reopened.get_merchant_visit(3)
+        self.assertEqual((restored.next_at, restored.ends_at, restored.channel_id, restored.message_id), (3600, 600, 300, 301))
+        restored.message_id = None
+        await reopened.save_merchant_visit(restored)
+        self.assertIsNone((await self.storage.get_merchant_visit(3)).message_id)
 
     async def test_party_reward_requires_all_players_and_rolls_back_on_error(self):
         await self.storage.create(1, 2, {"coins": 1})

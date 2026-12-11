@@ -5,6 +5,8 @@ from app.modules.interaction_response import defer_interaction, send_interaction
 from app.modules.rpg_channel import RpgChannelRestricted, allow_component, channel_denial
 from app.modules.rpg_dashboard import Dashboard, open_dashboard
 from app.modules.rpg_expedition_ui import ExpeditionController
+from app.modules.rpg_market import buy_from_merchant
+from app.modules.rpg_merchant import MerchantController
 from app.modules.rpg_quest_ui import QuestController
 from app.modules.rpg_rest_ui import RestController
 from app.modules.rpg_solo_ui import SoloController
@@ -46,6 +48,7 @@ class RpgCommands(commands.Cog):
     def __init__(self, bot):
         self.storage = RpgStorage(bot.async_db)
         self.quest = QuestController(bot, self.storage)
+        self.merchant = MerchantController(bot, self.storage)
         self.expedition = ExpeditionController(bot, self.storage)
         self.rest = RestController(bot, self.storage)
         self.solo = SoloController(bot, self.storage, self._dashboard_after_solo)
@@ -59,10 +62,19 @@ class RpgCommands(commands.Cog):
     @commands.Cog.listener()
     async def on_ready(self):
         self.quest.start_polling()
+        self.merchant.start_polling()
 
     @commands.Cog.listener()
     async def on_button_click(self, inter: disnake.MessageInteraction):
-        prefix, _, _ = (inter.data.custom_id or "").partition(":")
+        prefix, _, action = (inter.data.custom_id or "").partition(":")
+        if prefix == "rpgmerchant":
+            ends_at, _, key = action.partition(":")
+            if (
+                inter.guild_id is not None and ends_at.isascii() and ends_at.isdecimal()
+                and await allow_component(inter, self.storage)
+            ):
+                await buy_from_merchant(inter, self.storage, int(ends_at), key)
+            return
         controller = {
             "rpgq": self.quest, "rpgexp": self.expedition, "rpgrest": self.rest, "rpgsolo": self.solo,
         }.get(prefix)
@@ -71,6 +83,7 @@ class RpgCommands(commands.Cog):
 
     def cog_unload(self):
         self.quest.stop_polling()
+        self.merchant.stop_polling()
 
     @commands.slash_command(
         name="rpg",
