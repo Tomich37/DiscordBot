@@ -51,7 +51,7 @@ class RestController:
             try:
                 await inter.edit_original_response(**payload)
             except disnake.NotFound:
-                await inter.followup.send("Откройте актуальный привал через «Отдохнуть» в профиле.", ephemeral=True)
+                await inter.followup.send("Откройте актуальный привал через `/rpg world` → «Отдохнуть».", ephemeral=True)
 
     async def _payload(self, key: tuple[int, int], action: str, *, expected_id: str | None = None) -> dict:
         rest_id = None

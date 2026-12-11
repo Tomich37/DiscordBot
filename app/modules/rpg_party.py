@@ -45,7 +45,7 @@ def resolve_party(players, routes, situation, now):
         except RpgError as error:
             raise RpgError(f"<@{user_id}> · {error}") from error
         if player["hp"] <= 0:
-            raise RpgError(f"<@{user_id}> нужно восстановить здоровье кнопкой «Отдохнуть» в профиле.")
+            raise RpgError(f"<@{user_id}> нужно восстановить здоровье через `/rpg world` → «Отдохнуть».")
 
     title, vital_route = situation
     distinct_routes = set(routes.values())

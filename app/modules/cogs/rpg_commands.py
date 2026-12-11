@@ -85,7 +85,7 @@ class RpgCommands(commands.Cog):
     async def rpg_profile(self, inter: disnake.GuildCommandInteraction):
         await open_dashboard(inter, self.storage, self.expedition, self.quest, self.rest, self.solo)
 
-    @rpg.sub_command(name="world", description="Походы, экспедиции, дуэли и квесты")
+    @rpg.sub_command(name="world", description="Походы, экспедиции, квесты и привал")
     async def rpg_world(self, inter: disnake.GuildCommandInteraction):
         await open_dashboard(inter, self.storage, self.expedition, self.quest, self.rest, self.solo, page="world")
 

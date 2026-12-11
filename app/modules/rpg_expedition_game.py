@@ -103,7 +103,7 @@ def _open(player: dict, now: float, route: str | None) -> str:
         raise RpgError(f"До следующей экспедиции осталось {math.ceil(remaining)} сек.")
     ensure_rest_finished(player, now)
     if player["hp"] <= 0:
-        raise RpgError("Перед экспедицией восстановите здоровье через «Отдохнуть» в профиле.")
+        raise RpgError("Перед экспедицией восстановите здоровье через `/rpg world` → «Отдохнуть».")
     expedition = {
         "route": route,
         "token": uuid4().hex[:16],

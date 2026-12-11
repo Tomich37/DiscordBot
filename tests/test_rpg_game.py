@@ -1,11 +1,9 @@
 import json
 import unittest
 from copy import deepcopy
-from unittest.mock import Mock
 
 from app.modules.rpg_game import (
     CHEST_BATCH_LIMIT,
-    DUEL_MAX_STAKE,
     RpgError,
     act,
     action_choices,
@@ -136,63 +134,6 @@ class RpgGameTests(unittest.TestCase):
         with self.assertRaises(RpgError):
             act(self.player, "adventure", "force", difficulty="extreme", now=1000)
         self.assertEqual(self.player, original)
-
-    def test_duel_pays_win_refunds_draw_and_respects_armor_on_loss(self):
-        examples = (
-            ((9, 10), "Победа", 19, 38, 8),
-            ((8, 10), "Ничья", 14, 38, 0),
-            ((1, 10), "Поражение", 4, 36, 0),
-        )
-        for rolls, message, coins, hp, xp in examples:
-            with self.subTest(message=message):
-                hero = deepcopy(self.player)
-                hero["equipment"]["armor"] = "coat"
-                hero["prepared_ability"] = True
-                rng = Mock()
-                rng.randint.side_effect = rolls
-                self.assertIn(message, act(hero, "duel", "force", stake=10, now=1000, rng=rng))
-                self.assertEqual((hero["coins"], hero["hp"], hero["xp"]), (coins, hp, xp))
-                self.assertTrue(hero["prepared_ability"])
-                with self.assertRaisesRegex(RpgError, "Повторить действие"):
-                    act(hero, "explore", "shore", now=1034.9, rng=rng)
-
-    def test_duel_validation_does_not_charge_or_draw_before_rejection(self):
-        rng = Mock()
-        for stake in (None, True, 2, 3.0, 15, DUEL_MAX_STAKE + 1):
-            with self.subTest(stake=stake):
-                original = deepcopy(self.player)
-                with self.assertRaises(RpgError):
-                    act(self.player, "duel", "force", stake=stake, now=1000, rng=rng)
-                self.assertEqual(self.player, original)
-
-        for condition, state in (
-            ("квеста", {"active_quest_id": "квест"}),
-            ("Здоровье", {"hp": 0}),
-            ("отдыхаете", {"rest": {"id": "отдых", "started_at": 999, "ends_at": 1059, "recovery": 10}}),
-            ("Повторить действие", {"cooldowns": {"journey": 1001}}),
-        ):
-            with self.subTest(condition=condition):
-                hero = deepcopy(self.player)
-                hero.update(state)
-                original = deepcopy(hero)
-                with self.assertRaisesRegex(RpgError, condition):
-                    act(hero, "duel", "force", stake=10, now=1000, rng=rng)
-                self.assertEqual(hero, original)
-        rng.randint.assert_not_called()
-
-    def test_duel_maximum_skills_do_not_create_positive_coin_expectation(self):
-        total_profit = 0
-        hero = deepcopy(self.player)
-        hero["skill"]["force"] = 100
-        hero["coins"] = DUEL_MAX_STAKE
-        for hero_roll in range(1, 13):
-            for mirror_roll in range(1, 13):
-                current = deepcopy(hero)
-                rng = Mock()
-                rng.randint.side_effect = (hero_roll, mirror_roll)
-                act(current, "duel", "force", stake=DUEL_MAX_STAKE, now=1000, rng=rng)
-                total_profit += current["coins"] - hero["coins"]
-        self.assertLessEqual(total_profit, 0)
 
     def test_class_change_preserves_progress_and_does_not_heal(self):
         award(self.player, xp=50, coins=25)

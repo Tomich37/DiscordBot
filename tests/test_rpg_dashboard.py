@@ -23,6 +23,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             mutate=AsyncMock(side_effect=lambda guild, user, action: action(self.player)),
         )
         self.cog.solo.storage = self.cog.storage
+        self.cog.rest.storage = self.cog.storage
 
     def create_player(self, guild, user, player):
         if self.player is not None:
@@ -80,7 +81,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         trade = await self.open_menu(RpgCommands.rpg_trade)
         self.assertEqual([item.label for item in home.children], ["Сумка", "Характеристики", "Таланты", "Спутник"])
         self.assertEqual([item.label for item in world.children if hasattr(item, "label")], [
-            "В поход", "Экспедиция", "Квесты", "Дуэль с Отражением",
+            "В поход", "Экспедиция", "Квесты", "Отдохнуть",
         ])
         self.assertEqual([item.label for item in trade.children if hasattr(item, "label")], [
             "Лавка", "Перевести монеты", "Предложить обмен", "Предложить продажу",
@@ -93,6 +94,26 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
                 await command.callback(self.cog, inter)
                 inter.send.assert_awaited_once_with("Сначала создайте героя через `/rpg profile`.", ephemeral=True)
         self.cog.storage.mutate.assert_not_awaited()
+
+    async def test_world_opens_existing_rest_and_can_interrupt_it(self):
+        await self.create_from_profile()
+        self.player["hp"] = 16
+        profile = await self.open_menu(RpgCommands.rpg_profile)
+        self.assertNotIn("Отдохнуть", [button.label for button in profile.children])
+        with patch("app.modules.rpg_game.time.time", return_value=1000):
+            world = await self.open_menu(RpgCommands.rpg_world)
+            await self.click(world, "Отдохнуть")
+        original_rest = self.player["rest"].copy()
+        with patch("app.modules.rpg_game.time.time", return_value=1015):
+            reopened = await self.click(world, "Отдохнуть")
+            self.assertEqual(self.player["rest"], original_rest)
+            panel = reopened.edit_original_response.await_args.kwargs
+            cancel = self.interaction()
+            cancel.data = SimpleNamespace(custom_id=panel["components"][0][1].custom_id)
+            await self.cog.rest.on_button(cancel)
+        self.assertIn("Привал прерван", cancel.edit_original_response.await_args.kwargs["content"])
+        self.assertNotIn("rest", self.player)
+        self.assertGreater(self.player["hp"], 16)
 
     async def test_sell_inventory_item_directly_from_trade_menu(self):
         await self.create_from_profile()
@@ -125,8 +146,9 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Поход завершён", panel["content"])
         self.assertEqual(self.player["inventory"]["cache"], 1)
         report = channel.send.await_args
-        for line in ("Итоги похода", "Лёгкая сложность", "<@20>", "Камышовый краб", "Опыт +", "/rpg profile"):
+        for line in ("Итоги похода", "Лёгкая сложность", "<@20>", "Камышовый краб", "Опыт +", "`/rpg world` → «В поход»"):
             self.assertIn(line, report.args[0])
+        self.assertNotIn("/rpg profile", report.args[0])
         self.assertEqual(report.kwargs["allowed_mentions"].to_dict(), {"parse": []})
 
         self.assertIn("Мир RPG", panel["content"])

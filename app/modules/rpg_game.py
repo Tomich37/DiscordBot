@@ -146,8 +146,6 @@ COMPANION_TRIP = 600
 PARTY_COOLDOWN_SECONDS = 300
 JOURNEY_INTERVAL = 35
 SOLO_JOURNEY_KEY = "solo_journey"
-DUEL_MIN_STAKE = 3
-DUEL_MAX_STAKE = 100
 
 
 def new_player(name: str, role: str) -> dict:
@@ -392,38 +390,6 @@ def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, r
     return f"**Сложность: {rules.label}**\n{story}\n{outcome}\n{result}"
 
 
-def _duel(player: dict, approach: str, stake: int | None, now: float, rng) -> str:
-    if type(stake) is not int or not DUEL_MIN_STAKE <= stake <= DUEL_MAX_STAKE:
-        raise RpgError(f"Ставка на дуэль должна быть целым числом от {DUEL_MIN_STAKE} до {DUEL_MAX_STAKE} монет.")
-    if player["coins"] < stake:
-        raise RpgError(f"Для ставки нужно {stake} монет. У вас {player['coins']}.")
-    if player.get("active_quest_id"):
-        raise RpgError("На дуэль можно выйти после завершения квеста с боссом.")
-    _ready(player, "journey", now)
-    ensure_rest_finished(player, now)
-    _health_check(player)
-
-    # С преимуществом +2 победа не окупает поражения в среднем даже при полной выплате половины ставки.
-    bonus = min(2, approach_bonus(player, approach))
-    hero_roll, mirror_roll = rng.randint(1, 12), rng.randint(1, 12)
-    hero_score = hero_roll + bonus
-    player["cooldowns"]["journey"] = now + JOURNEY_INTERVAL
-    scene = (
-        "**Дуэль с Отражением створов**\n"
-        f"Подход «{APPROACHES[approach]}»: {hero_roll} + {bonus} = {hero_score}. "
-        f"Отражение: {mirror_roll}. Ставка: {stake} монет."
-    )
-    if hero_score > mirror_roll:
-        reward = award(player, 8 + stake // 20, stake // 2)
-        return f"{scene}\nПобеда! Ставка возвращена. {reward}"
-    if hero_score == mirror_roll:
-        return f"{scene}\nНичья. Ставка возвращена."
-
-    player["coins"] -= stake
-    damage = hurt(player, 4)
-    return f"{scene}\nПоражение. Потеряно монет: {stake}. Потеряно здоровья: {damage}."
-
-
 def _ability(player: dict, now: float) -> str:
     _health_check(player)
     if player.get("prepared_ability"):
@@ -555,7 +521,7 @@ def ensure_rest_finished(player: dict, now: float) -> None:
     sync_health(player)
     settle_rest(player, now)
     if player.get("rest") is not None:
-        raise RpgError("Вы ещё отдыхаете. Дождитесь окончания или прервите привал через «Отдохнуть» в профиле.")
+        raise RpgError("Вы ещё отдыхаете. Дождитесь окончания или прервите привал через `/rpg world` → «Отдохнуть».")
 
 
 def _rest_progress(player: dict, rest: dict, now: float) -> str:
@@ -581,7 +547,7 @@ def rest_action(
         (expected_id is not None and (rest is None or rest["id"] != expected_id))
         or (action == "interrupt" and expected_id is None)
     ):
-        raise RpgError("Эта панель привала устарела. Откройте актуальную через «Отдохнуть» в профиле.")
+        raise RpgError("Эта панель привала устарела. Откройте её через `/rpg world` → «Отдохнуть».")
     sync_health(player)
     if rest is not None:
         if action == "interrupt" or now >= rest["ends_at"]:
@@ -756,7 +722,7 @@ def _ingredient_text(ingredients: dict[str, int]) -> str:
 
 def choices(action: str) -> dict[str, str]:
     """Даёт справочник вариантов для параметра команды."""
-    if action in ("adventure", "duel"):
+    if action == "adventure":
         return APPROACHES.copy()
     if action == "train":
         return ATTRIBUTES.copy()
@@ -840,12 +806,11 @@ def act(
     *,
     difficulty: str = "normal",
     quantity: int = 1,
-    stake: int | None = None,
     now: float | None = None,
     rng=random,
 ) -> str:
     """Проверяет параметры и применяет одно игровое действие."""
-    if action in {"adventure", "duel", "explore", "class", "equip", "unequip", "use"}:
+    if action in {"adventure", "explore", "class", "equip", "unequip", "use"}:
         ensure_no_solo_journey(player)
     if action in {"equip", "unequip"} and player.get("active_quest_id"):
         raise RpgError("Экипировку можно поменять после завершения квеста.")
@@ -862,8 +827,6 @@ def act(
         if rules is None:
             raise RpgError("Выберите один из доступных уровней сложности.")
         return _adventure(player, choice, rules, now, rng)
-    if action == "duel":
-        return _duel(player, choice, stake, now, rng)
     if action == "class":
         ensure_rest_finished(player, now)
         return _change_class(player, choice, now)

@@ -89,7 +89,7 @@ class Dashboard(disnake.ui.View):
             self._button("В поход", "journey", primary=True)
             self._button("Экспедиция", "expeditions")
             self._button("Квесты", "party")
-            self._button("Дуэль с Отражением", "form:duel")
+            self._button("Отдохнуть", "rest")
             self._picker("Поиск материалов", rpg_game.LOCATIONS, "explore", row=1, game_action=True, page=page)
             return "**Мир RPG**"
         if page == "journey":
@@ -172,8 +172,6 @@ class Dashboard(disnake.ui.View):
         self._button("Характеристики", "details")
         self._button("Таланты", "talents")
         self._button("Спутник", "companion")
-        if player["hp"] < player["max_hp"] or player.get("rest"):
-            self._button("Отдохнуть", "rest")
         hp, _ = rpg_game.health_status(player, time.time())
         return (
             f"**{player['name']}** — {rpg_game.ROLES[player['role']]} · уровень {player['level']}\n"

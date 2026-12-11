@@ -1,4 +1,4 @@
-"""Формы RPG для действий с количеством, ставкой и участником сделки."""
+"""Формы RPG для действий с количеством и участником сделки."""
 
 import disnake
 
@@ -33,10 +33,7 @@ class ActionForm(disnake.ui.Modal):
         self.dashboard = dashboard
         self.action = action
         self.submitted = False
-        if action == "duel":
-            title = "Дуэль с Отражением"
-            components = [_select("choice", "Подход", game.APPROACHES), _number("amount", "Ставка в монетах", game.DUEL_MAX_STAKE)]
-        elif action == "train":
+        if action == "train":
             title = "Распределить очки"
             components = [_select("choice", "Характеристика", game.ATTRIBUTES), _number("amount", "Сколько очков вложить", game.MAX_LEVEL, default="1")]
         elif action == "chest":
@@ -112,12 +109,8 @@ class ActionForm(disnake.ui.Modal):
         chosen = values.get("choice") or []
         if len(chosen) != 1:
             raise game.RpgError("Выберите один вариант из списка.")
-        if action == "duel":
-            amount = _amount(values, "amount", game.DUEL_MIN_STAKE, game.DUEL_MAX_STAKE)
-            options, page = {"stake": amount}, "world"
-        else:
-            maximum = game.CHEST_BATCH_LIMIT if action == "chest" else game.MAX_LEVEL
-            options = {"quantity": _amount(values, "amount", 1, maximum)}
-            page = "pack" if action == "chest" else "details"
-        result = await self.dashboard._play(lambda player: game.act(player, action, chosen[0], **options))
+        maximum = game.CHEST_BATCH_LIMIT if action == "chest" else game.MAX_LEVEL
+        quantity = _amount(values, "amount", 1, maximum)
+        page = "pack" if action == "chest" else "details"
+        result = await self.dashboard._play(lambda player: game.act(player, action, chosen[0], quantity=quantity))
         await self.dashboard._show(inter, page, result)
