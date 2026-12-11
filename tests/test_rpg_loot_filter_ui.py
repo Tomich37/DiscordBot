@@ -5,9 +5,8 @@ from unittest.mock import AsyncMock, Mock
 
 import disnake
 
-from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.rpg_game import ITEMS, new_player
-from app.modules.rpg_loot_filter_ui import LootFilterLauncher, LootFilterView
+from app.modules.rpg_loot_filter_ui import LootFilterView, open_loot_filter
 
 
 class RpgLootFilterUiTests(unittest.IsolatedAsyncioTestCase):
@@ -35,22 +34,14 @@ class RpgLootFilterUiTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_opens_private_selector_from_inventory_without_writing(self):
-        cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
-        cog.storage = self.storage
         inter = self.interaction()
-        await RpgCommands.rpg_inventory.callback(cog, inter)
+        await open_loot_filter(inter, self.storage)
         settings = inter.send.await_args.kwargs
         self.assertTrue(settings["ephemeral"])
-        self.assertIsInstance(settings["view"], LootFilterLauncher)
-
-        launcher = settings["view"]
-        await launcher.show_filter.callback(inter)
-        inter.response.defer.assert_awaited_once_with(with_message=True, ephemeral=True)
-        view = inter.edit_original_response.await_args.kwargs["view"]
+        view = settings["view"]
         self.assertEqual(len(view.picker.options), len(ITEMS))
         self.assertTrue(view.save.disabled)
         self.storage.mutate.assert_not_awaited()
-        launcher.stop()
         view.stop()
 
     async def test_selection_is_saved_only_once_and_does_not_sell_bag(self):

@@ -39,7 +39,7 @@ _SUPPLY_BUTTONS = (
 _BUTTON_ACTIONS = {action for action, _, _ in (*_LOBBY_BUTTONS, *_COMBAT_BUTTONS, *_SUPPLY_BUTTONS)}
 _BUTTON_ID = re.compile(r"rpgq:([0-9a-f]{32}):(\d{1,8}):([a-z]+)")
 _NO_MENTIONS = disnake.AllowedMentions.none()
-_STALE_PANEL = "Эта панель устарела. Откройте актуальный квест через `/rpg quest`."
+_STALE_PANEL = "Эта панель устарела. Откройте актуальный квест через `/rpg world` → «Квесты»."
 
 
 def build_panel(state: dict) -> dict:
@@ -147,7 +147,7 @@ class QuestController:
                 state = await self._tick(guild_id, channel_id, state)
             if state is None or (start_new and state["phase"] not in _ACTIVE_PHASES):
                 if await self.players.get(guild_id, inter.author.id) is None:
-                    raise RpgError("Для начала квеста создайте персонажа командой `/rpg create`.")
+                    raise RpgError("Для начала квеста создайте персонажа командой `/rpg profile` → «Создать героя».")
                 state = new_quest(inter.author.id, time.time(), route=route if route is not None else "strait")
                 if not await self.quests.create(guild_id, channel_id, state):
                     state = await self.quests.get(guild_id, channel_id)
@@ -162,7 +162,7 @@ class QuestController:
                 message_id = await self._publish_panel(inter.channel, guild_id, channel_id, state)
             url = self._message_url(guild_id, channel_id, message_id)
             if state["phase"] not in _ACTIVE_PHASES:
-                return f"[Итоги прошлого квеста]({url}). Чтобы начать следующий, вызовите `/rpg quest` с параметром `new: True`."
+                return f"[Итоги прошлого квеста]({url}). Чтобы начать следующий, выберите маршрут в меню «Квесты»."
             if route is not None and route != state.get("route", "strait"):
                 return f"[Открыть панель квеста]({url}). Маршрут можно выбрать при создании следующего сбора."
             return f"[Открыть панель квеста]({url})"
@@ -181,7 +181,7 @@ class QuestController:
 
         result = await self.quests.mutate(guild_id, channel_id, state["quest_id"], bind_message)
         if result is None:
-            await message.edit(content="Квест обновился. Откройте панель через `/rpg quest`.", embed=None)
+            await message.edit(content="Квест обновился. Откройте панель через `/rpg world` → «Квесты».", embed=None)
             raise RpgError(_STALE_PANEL)
         current = result[0]
         if current["message_id"] == message.id:
@@ -216,7 +216,7 @@ class QuestController:
             return await self._perform_action(inter, quest_id, expected_round, action, panel_message=panel_message)
         except Exception:
             self.bot.logger.exception("Ошибка обработки кнопки RPG-квеста")
-            return "Не удалось обработать действие. Проверьте актуальную панель через `/rpg quest`."
+            return "Не удалось обработать действие. Проверьте актуальную панель через `/rpg world` → «Квесты»."
 
     async def _spell_picker(self, inter, quest_id, expected_round):
         state = await self.quests.get(inter.guild_id, inter.channel_id)
@@ -300,7 +300,7 @@ class QuestController:
                 await message.edit(**build_panel(state))
             except disnake.HTTPException:
                 self.bot.logger.warning("Не удалось обновить панель RPG-квеста в канале %s", channel_id)
-                return f"{status}\nДля обновления панели вызовите `/rpg quest`."
+                return f"{status}\nЧтобы обновить панель, снова нажмите «Открыть квест» в меню «Квесты»."
             return status
 
     @staticmethod

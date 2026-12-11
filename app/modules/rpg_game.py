@@ -88,6 +88,7 @@ _CHEST_RULES = {
     "epic": ChestRules("Эпический", "epic_cache", 16, ("tideblade", "lantern", "ward_tonic", "field_balm")),
 }
 CHEST_TYPES = {key: rules.label for key, rules in _CHEST_RULES.items()}
+CHEST_ITEMS = {key: rules.item_key for key, rules in _CHEST_RULES.items()}
 CHEST_BATCH_LIMIT = 10
 
 
@@ -353,7 +354,7 @@ def _health_check(player: dict) -> None:
 
 def ensure_no_solo_journey(player: dict) -> None:
     if player.get(SOLO_JOURNEY_KEY):
-        raise RpgError("Сначала завершите одиночный поход или отступите через /rpg adventure.")
+        raise RpgError("Сначала завершите одиночный поход или отступите через `/rpg world` → «В поход».")
 
 
 def _adventure(player: dict, approach: str, rules: AdventureRules, now: float, rng) -> str:
@@ -554,7 +555,7 @@ def ensure_rest_finished(player: dict, now: float) -> None:
     sync_health(player)
     settle_rest(player, now)
     if player.get("rest") is not None:
-        raise RpgError("Вы ещё отдыхаете. Дождитесь окончания или прервите привал через `/rpg rest`.")
+        raise RpgError("Вы ещё отдыхаете. Дождитесь окончания или прервите привал через «Отдохнуть» в профиле.")
 
 
 def _rest_progress(player: dict, rest: dict, now: float) -> str:
@@ -580,7 +581,7 @@ def rest_action(
         (expected_id is not None and (rest is None or rest["id"] != expected_id))
         or (action == "interrupt" and expected_id is None)
     ):
-        raise RpgError("Эта панель привала устарела. Откройте актуальную через `/rpg rest`.")
+        raise RpgError("Эта панель привала устарела. Откройте актуальную через «Отдохнуть» в профиле.")
     sync_health(player)
     if rest is not None:
         if action == "interrupt" or now >= rest["ends_at"]:
@@ -709,10 +710,10 @@ def _craft(player: dict, key: str) -> str:
             raise RpgError(f"Рецепт «{ITEMS[recipe].name}» уже открыт.")
         _spend_ingredients(player, RECIPE_STUDY_COSTS[recipe])
         player["known_recipes"] = [*known, recipe]
-        return f"Открыт рецепт «{ITEMS[recipe].name}». Теперь его можно выбрать в `/rpg craft`."
+        return f"Открыт рецепт «{ITEMS[recipe].name}». Теперь его можно выбрать в меню «Рецепты»."
 
     if key in RECIPE_STUDY_COSTS and key not in known:
-        raise RpgError(f"Сначала выберите «Открыть рецепт: {ITEMS[key].name}» в `/rpg craft`.")
+        raise RpgError(f"Сначала выберите «Открыть рецепт: {ITEMS[key].name}» в меню «Рецепты».")
     _spend_ingredients(player, RECIPES[key])
     _add_item(player, key)
     return f"Изготовлен предмет «{ITEMS[key].name}»."
@@ -817,8 +818,8 @@ def recipes(player: dict | None = None) -> str:
         for key, label in options.items() if key in _STUDY_ACTIONS
     ]
     if locked:
-        lines.extend(("", "**Открытие рецептов через `/rpg craft`**", *locked))
-    lines.extend(("", "Соляной оберег и походный бальзам применяются на панели боя в `/rpg quest`."))
+        lines.extend(("", "**Рецепты для изучения**", *locked))
+    lines.extend(("", "Соляной оберег и походный бальзам применяются на панели группового квеста."))
     return "\n".join(lines)
 
 
@@ -849,7 +850,7 @@ def act(
     if action in {"equip", "unequip"} and player.get("active_quest_id"):
         raise RpgError("Экипировку можно поменять после завершения квеста.")
     if action == "use" and choice in RECIPE_STUDY_COSTS:
-        raise RpgError("Этот припас применяется на панели боя в `/rpg quest`.")
+        raise RpgError("Этот припас применяется на панели боя в групповом квесте.")
     options = choices(action)
     if options and choice not in options:
         raise RpgError("Выберите один из доступных вариантов команды.")

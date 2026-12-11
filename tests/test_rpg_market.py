@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import disnake
 
-from app.modules.cogs.rpg_commands import RpgCommands
 from app.modules.rpg_game import ITEMS, SHOP, RpgError, new_player, set_loot_filter
 from app.modules.rpg_market import (
     MARKET_PRICES,
@@ -16,6 +15,7 @@ from app.modules.rpg_market import (
     buy_market_item,
     market_goods,
     market_rotation,
+    open_shop,
 )
 
 
@@ -69,8 +69,7 @@ class MarketPanelTests(unittest.IsolatedAsyncioTestCase):
         guild_id, author_id = 12, 14
         player = new_player("Мира", "scout")
         player["equipment"]["weapon"] = "spear"
-        cog = RpgCommands(SimpleNamespace(async_db=SimpleNamespace(session_factory=None)))
-        cog.storage = SimpleNamespace(
+        storage = SimpleNamespace(
             get=AsyncMock(side_effect=lambda *_: deepcopy(player)),
             mutate=AsyncMock(side_effect=lambda guild, user, operation: operation(player)),
         )
@@ -78,7 +77,7 @@ class MarketPanelTests(unittest.IsolatedAsyncioTestCase):
             id=16, guild_id=guild_id, author=SimpleNamespace(id=author_id), bot=SimpleNamespace(logger=Mock()),
             send=AsyncMock(), response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock(),
         )
-        await RpgCommands.rpg_shop.callback(cog, inter)
+        await open_shop(inter, storage)
         reply = inter.send.await_args.kwargs
         self.assertTrue(reply["ephemeral"])
         catalog = inter.send.await_args.args[0]
@@ -95,7 +94,7 @@ class MarketPanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(option.description for option in picker.options if option.value == "coat"), "Корпус · Защита +2, Выносливость +3")
         inter.values = ["salve"]
         await picker.callback(inter)
-        cog.storage.mutate.assert_not_awaited()
+        storage.mutate.assert_not_awaited()
         preview = inter.edit_original_response.await_args.kwargs
         self.assertIn("восстанавливает до 10 здоровья", preview["content"])
         buy = next(button for button in preview["view"].children if getattr(button, "label", None) == "Купить: Полевая мазь · 8 мон.")
@@ -103,7 +102,7 @@ class MarketPanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(player["inventory"]["salve"], 2)
         self.assertIn("Монеты: **6**", inter.edit_original_response.await_args.kwargs["content"])
         await buy.callback(inter)
-        cog.storage.mutate.assert_awaited_once()
+        storage.mutate.assert_awaited_once()
         fresh = inter.edit_original_response.await_args.kwargs["view"]
         retry = next(button for button in fresh.children if getattr(button, "label", None) == buy.label)
         await retry.callback(inter)

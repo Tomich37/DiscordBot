@@ -29,7 +29,7 @@ class Trade:
         if self.sender_id == self.recipient_id:
             raise RpgError("Выберите другого участника сервера.")
         if self.offer not in ITEMS:
-            raise RpgError("Выберите предмет, который хотите отдать. Коды предметов доступны в `/rpg inventory`.")
+            raise RpgError("Выберите предмет, который хотите отдать. Коды предметов доступны в «Сумка» в профиле.")
         if not (1 <= self.offer_quantity <= 99 and 1 <= self.request_quantity <= 99):
             raise RpgError("Количество каждого предмета должно быть от 1 до 99.")
         if (self.request is None) == (self.price is None):
@@ -40,7 +40,7 @@ class Trade:
             if self.request_quantity != 1:
                 raise RpgError("Количество запрашиваемого предмета задаётся только для бартера.")
         elif self.request not in ITEMS or self.offer == self.request:
-            raise RpgError("Укажите два разных предмета. Коды предметов доступны в `/rpg inventory`.")
+            raise RpgError("Укажите два разных предмета. Коды предметов доступны в «Сумка» в профиле.")
 
     def describe(self) -> str:
         if self.price is not None:

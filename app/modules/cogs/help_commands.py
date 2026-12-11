@@ -38,8 +38,8 @@ COMMANDS_INFO = {
         "short": "Приключения по архипелагу, развитие персонажа и групповые вылазки.",
         "params": [],
         "details": [
-            "Откройте `/rpg profile`, чтобы создать героя, отправиться в поход или собрать отряд.",
-            "Введите `rpg` в параметр `command` команды `/help_command`, чтобы найти справку по конкретному действию.",
+            "Откройте `/rpg profile` для развития героя, `/rpg world` для приключений или `/rpg trade` для торговли.",
+            "Введите `rpg` в параметре `command`, чтобы открыть справку по каждому меню.",
         ],
         "admin_only": False,
     },
@@ -589,10 +589,10 @@ class Help(commands.Cog):
 
     @staticmethod
     def _get_ordered_commands() -> list[tuple[str, dict]]:
-        # В общей справке оставляем один вход в игру. Остальные команды доступны в /help_command.
+        # Общая справка показывает три игровых входа RPG.
         summary = [
             (key, info) for key, info in COMMANDS_INFO.items()
-            if info["category"] != "РПГ" or key == "rpg profile"
+            if info["category"] != "РПГ" or key in RPG_HELP
         ]
         ordered_commands = []
         for category in CATEGORY_ORDER:
@@ -614,8 +614,7 @@ class Help(commands.Cog):
     def _get_help_command_matches(current: str) -> list[tuple[str, str]]:
         current_lower = Help._normalize_command(current)
         if current_lower == "rpg":
-            # В Discord помещаются 25 подсказок. Показываем исполняемые команды группы.
-            return [(info["title"], key) for key, info in RPG_HELP.items() if key != "rpg companion"][:25]
+            return [(info["title"], key) for key, info in RPG_HELP.items()]
         matches = []
 
         for command_key, info in COMMANDS_INFO.items():

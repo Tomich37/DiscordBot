@@ -31,7 +31,7 @@ _ASSORTMENTS = (
     ("ward_tonic", "lantern", "rare_cache"),
     ("field_balm", "beacon_shard", "tideblade"),
 )
-_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg create`."
+_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
 
 
 def market_rotation(now: float) -> int:
@@ -55,7 +55,7 @@ def buy_market_item(
     """Проверяет предложение и проводит покупку под блокировкой персонажа."""
     now = time.time() if now is None else now
     if rotation != market_rotation(now):
-        raise RpgError("Ассортимент уже сменился. Откройте торговца заново через `/rpg shop`.")
+        raise RpgError("Ассортимент уже сменился. Откройте торговца заново через `/rpg trade` → «Лавка».")
     if item_key not in market_goods(guild_id, rotation):
         raise RpgError("Этого товара нет в текущем ассортименте.")
     purchased = purchased_goods(player, rotation)

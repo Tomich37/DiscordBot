@@ -11,7 +11,7 @@ from app.modules.rpg_expedition_game import expedition_action, expedition_panel
 from app.modules.rpg_game import RpgError
 
 
-_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg create`."
+_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
 _NO_MENTIONS = disnake.AllowedMentions.none()
 _BUTTON_ID = re.compile(r"rpgexp:(\d{1,20}):(\d{1,20}):([a-f0-9]{1,32}):([a-z]+)")
 _BUTTONS = {
@@ -92,7 +92,7 @@ class ExpeditionController:
                 await inter.edit_original_response(**payload)
             except Exception:
                 self.bot.logger.exception("Ошибка обновления панели RPG-экспедиции")
-                await inter.followup.send("Откройте актуальную карту через `/rpg expedition`.", ephemeral=True)
+                await inter.followup.send("Откройте актуальную карту через `/rpg world` → «Экспедиция».", ephemeral=True)
 
     async def _payload(self, key: tuple[int, int], action: str, *, expected_token=None, route=None) -> dict:
         panel = None

@@ -150,7 +150,7 @@ class SoloController:
                 f"**Итоги похода · {DIFFICULTIES[difficulty]} сложность**\n"
                 f"Путешественник — <@{inter.author.id}>\n"
                 f"{journal}\n\n"
-                "Хочешь отправиться в свой поход? Открой `/rpg profile`.",
+                "Хочешь отправиться в свой поход? Открой `/rpg world`. Создать героя можно через `/rpg profile`.",
                 allowed_mentions=_NO_MENTIONS,
             )
         except disnake.HTTPException as error:

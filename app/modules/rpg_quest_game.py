@@ -343,7 +343,7 @@ def _lobby_action(state: dict, players: dict[int, dict], actor_id: int, action: 
     owner = actor_id == state["owner_id"]
     if action == "join":
         if actor_id not in players:
-            raise RpgError("Сначала создайте персонажа командой `/rpg create`.")
+            raise RpgError("Сначала создайте персонажа командой `/rpg profile` → «Создать героя».")
         if actor_id in members:
             raise RpgError("Вы уже в отряде.")
         if len(members) >= PARTY_LIMIT:

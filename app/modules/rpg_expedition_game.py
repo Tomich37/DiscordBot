@@ -103,7 +103,7 @@ def _open(player: dict, now: float, route: str | None) -> str:
         raise RpgError(f"До следующей экспедиции осталось {math.ceil(remaining)} сек.")
     ensure_rest_finished(player, now)
     if player["hp"] <= 0:
-        raise RpgError("Перед экспедицией восстановите здоровье через `/rpg rest`.")
+        raise RpgError("Перед экспедицией восстановите здоровье через «Отдохнуть» в профиле.")
     expedition = {
         "route": route,
         "token": uuid4().hex[:16],
@@ -129,7 +129,7 @@ def expedition_action(
 
     expedition = player.get("expedition")
     if expedition is None or expected_token != expedition["token"]:
-        raise RpgError("Карта устарела. Откройте актуальную экспедицию через `/rpg expedition`.")
+        raise RpgError("Карта устарела. Откройте актуальную экспедицию через `/rpg world` → «Экспедиция».")
 
     grid = MAPS[expedition.get("route", DEFAULT_ROUTE)]
     position = expedition["position"]

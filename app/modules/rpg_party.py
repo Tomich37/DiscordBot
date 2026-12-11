@@ -45,7 +45,7 @@ def resolve_party(players, routes, situation, now):
         except RpgError as error:
             raise RpgError(f"<@{user_id}> · {error}") from error
         if player["hp"] <= 0:
-            raise RpgError(f"<@{user_id}> нужно восстановить здоровье командой `/rpg rest`.")
+            raise RpgError(f"<@{user_id}> нужно восстановить здоровье кнопкой «Отдохнуть» в профиле.")
 
     title, vital_route = situation
     distinct_routes = set(routes.values())
@@ -116,7 +116,7 @@ class PartyView(disnake.ui.View):
             if user_id not in self.routes and len(self.routes) >= PARTY_LIMIT:
                 return await inter.edit_original_response(content="В отряде больше нет мест.")
             if await self.storage.get(self.key[0], user_id) is None:
-                return await inter.edit_original_response(content="Сначала создайте персонажа командой `/rpg create`.")
+                return await inter.edit_original_response(content="Сначала создайте персонажа командой `/rpg profile` → «Создать героя».")
             self.routes[user_id] = route
             await inter.message.edit(content=self.describe(), allowed_mentions=NO_MENTIONS)
         await inter.edit_original_response(content=f"Ваша задача: {ROUTES[route]}.")

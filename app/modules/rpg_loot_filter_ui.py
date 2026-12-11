@@ -3,11 +3,11 @@ import asyncio
 import disnake
 
 from app.modules import rpg_game
-from app.modules.interaction_response import defer_interaction
+from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_channel import allow_component
 
 
-_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg create`."
+_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
 
 
 class _PlayerView(disnake.ui.View):
@@ -24,20 +24,13 @@ class _PlayerView(disnake.ui.View):
         return False
 
 
-class LootFilterLauncher(_PlayerView):
-    @disnake.ui.button(label="Фильтр добычи", style=disnake.ButtonStyle.secondary)
-    async def show_filter(self, button: disnake.ui.Button, inter: disnake.MessageInteraction):
-        if not await defer_interaction(
-            inter, inter.bot.logger, "открытия фильтра добычи", with_message=True, ephemeral=True
-        ):
-            return
-        player = await self.storage.get(self.guild_id, self.author_id)
-        if player is None:
-            await inter.edit_original_response(content=_NO_CHARACTER)
-            return
-
-        view = LootFilterView(self.storage, self.guild_id, self.author_id, player.get("loot_filter", []))
-        await inter.edit_original_response(content=view.description(), view=view)
+async def open_loot_filter(inter, storage):
+    player = await storage.get(inter.guild_id, inter.author.id)
+    if player is None:
+        await send_interaction_response(inter, _NO_CHARACTER, ephemeral=True)
+        return
+    view = LootFilterView(storage, inter.guild_id, inter.author.id, player.get("loot_filter", []))
+    await send_interaction_response(inter, view.description(), view=view, ephemeral=True)
 
 
 class LootFilterView(_PlayerView):
@@ -95,7 +88,7 @@ class LootFilterView(_PlayerView):
 
             def save_selection(player):
                 if frozenset(player.get("loot_filter", [])) != self.current:
-                    raise rpg_game.RpgError("Настройка уже изменилась. Откройте фильтр снова через `/rpg inventory`.")
+                    raise rpg_game.RpgError("Настройка уже изменилась. Откройте фильтр снова через «Сумка» в профиле.")
                 return rpg_game.set_loot_filter(player, sorted(self.selected))
 
             try:

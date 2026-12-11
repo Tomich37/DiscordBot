@@ -8,7 +8,13 @@ import disnake
 from app.modules import rpg_game
 from app.modules.interaction_response import defer_interaction, send_interaction_response
 from app.modules.rpg_channel import allow_component
+from app.modules.rpg_expedition_game import EXPEDITION_ROUTES
+from app.modules.rpg_forms import ActionForm
+from app.modules.rpg_help import TUTORIAL_PAGES
+from app.modules.rpg_loot_filter_ui import open_loot_filter
 from app.modules.rpg_market import open_shop
+from app.modules.rpg_party import launch_party
+from app.modules.rpg_quest_game import QUEST_ROUTES
 from app.modules.rpg_solo_game import JOURNEY_KEY
 from app.modules.rpg_talents import TREES, known_talents
 
@@ -25,12 +31,14 @@ _DIFFICULTY_HINTS = {
     "normal": "Обычный риск и награда",
     "hard": "Больше риска, выше награда, шанс редкого ларца",
 }
-_CHESTS = (("cache", "normal"), ("rare_cache", "rare"), ("epic_cache", "epic"))
 
 
-async def open_dashboard(inter, storage, expedition, quest, rest, solo):
+async def open_dashboard(inter, storage, expedition, quest, rest, solo, *, page="home"):
     player = await storage.get(inter.guild_id, inter.author.id)
-    view = Dashboard(storage, expedition, quest, rest, solo, inter.guild_id, inter.author.id, player)
+    if player is None and page != "home":
+        await send_interaction_response(inter, "Сначала создайте героя через `/rpg profile`.", ephemeral=True)
+        return
+    view = Dashboard(storage, expedition, quest, rest, solo, inter.guild_id, inter.author.id, player, page=page)
     await send_interaction_response(inter, view.text, view=view, ephemeral=True, allowed_mentions=_NO_MENTIONS)
 
 
@@ -44,6 +52,7 @@ class Dashboard(disnake.ui.View):
         self.solo = solo
         self.key = (guild_id, author_id)
         self.difficulty = difficulty
+        self.player = player
         self.lock = asyncio.Lock()
         self.text = self._prepare(player, page)
         if notice:
@@ -60,17 +69,33 @@ class Dashboard(disnake.ui.View):
         self.add_item(button)
 
     def _prepare(self, player, page):
+        if page.startswith("tutorial:"):
+            index = int(page.split(":")[1])
+            title, text = TUTORIAL_PAGES[index]
+            if index:
+                self._button("Назад", f"tutorial:{index - 1}")
+            if index < len(TUTORIAL_PAGES) - 1:
+                self._button("Дальше", f"tutorial:{index + 1}", primary=True)
+            self._button("К герою", "home")
+            return f"**{title}**\n{text}"
         if player is None:
             self._button("Создать героя", "create", primary=True)
+            self._button("Как играть", "tutorial:0")
             return _NEW_HERO
 
         rpg_game.sync_health(player)
         bag = player["inventory"]
+        if page == "world":
+            self._button("В поход", "journey", primary=True)
+            self._button("Экспедиция", "expeditions")
+            self._button("Квесты", "party")
+            self._button("Дуэль с Отражением", "form:duel")
+            self._picker("Поиск материалов", rpg_game.LOCATIONS, "explore", row=1, game_action=True, page=page)
+            return "**Мир RPG**"
         if page == "journey":
             current = player.get(JOURNEY_KEY)
             self._button("Продолжить поход" if current else "Начать поход", "solo", primary=True)
-            self._button("Карта", "expedition")
-            self._button("К герою", "home")
+            self._button("К миру", "world")
             if current:
                 return "**В поход**\nУ вас уже есть поход. Откройте его, чтобы сделать следующий ход или отступить."
             self._difficulty_picker()
@@ -78,47 +103,77 @@ class Dashboard(disnake.ui.View):
                 f"**В поход** · сложность: **{rpg_game.DIFFICULTIES[self.difficulty]}**\n"
                 "Сначала вы увидите противника или находку, затем выберете действие."
             )
+        if page == "expeditions":
+            self._button("Открыть карту", "expedition", primary=True)
+            self._button("К миру", "world")
+            self._picker("Маршрут экспедиции", EXPEDITION_ROUTES, "expedition", row=1)
+            return "**Экспедиция**\nОткройте сохранённую карту или выберите маршрут новой вылазки."
         if page == "pack":
             self._button("Снаряжение", "gear")
-            for key, rarity in _CHESTS:
-                if bag.get(key):
-                    self._button(f"Открыть: {rpg_game.ITEMS[key].name}", f"chest:{rarity}", primary=True)
-            if bag.get("glowleaf", 0) >= 2:
-                self._button("Сделать мазь", "craft", primary=True)
-            if bag.get("salve") and rpg_game.health_status(player, time.time())[0] < player["max_hp"]:
-                self._button("Применить мазь", "use")
+            self._button("Рецепты", "recipes")
+            self._button("Фильтр добычи", "filter")
+            chests = {rarity: bag[key] for rarity, key in rpg_game.CHEST_ITEMS.items() if bag.get(key)}
+            if sum(chests.values()) == 1:
+                self._button("Открыть ларец", f"chest:{next(iter(chests))}", primary=True)
+            elif chests:
+                self._button("Открыть ларцы", "form:chest", primary=True)
             self._button("К герою", "home")
-            hint = "\n\nИз двух светолистов можно сделать полевую мазь." if bag.get("glowleaf", 0) >= 2 else ""
-            return rpg_game.inventory(player) + hint
+            self._picker("Использовать расходник", rpg_game.action_choices(player, "use"), "use", row=1, game_action=True, page=page)
+            return rpg_game.inventory(player)
+        if page == "recipes":
+            self._button("К сумке", "pack")
+            self._picker("Изготовить или изучить рецепт", rpg_game.action_choices(player, "craft"), "craft", row=1, game_action=True, page=page)
+            return rpg_game.recipes(player)
         if page == "gear":
             return self._gear_page(player)
         if page == "party":
             self._button("Открыть квест", "quest", primary=True)
-            self._button("К герою", "home")
-            return "**Отряд**\nОткройте сбор в канале и дождитесь хотя бы ещё одного игрока с героем."
-        if page == "more":
-            self._button("Лавка", "shop")
-            self._button("Спутник", "companion")
-            self._button("Характеристики", "details")
-            self._button("Таланты", "talents", primary=True)
-            self._button("К герою", "home")
-            return "**Другие действия**\nДля сделок с игроками используйте `/rpg trade`."
+            self._button("Совместная вылазка", "group")
+            self._button("К миру", "world")
+            self._picker("Маршрут нового квеста", QUEST_ROUTES, "quest", row=1)
+            return "**Отряд**\nОткройте текущий квест или выберите маршрут для нового сбора. Для старта нужны хотя бы два героя."
+        if page == "trade":
+            self._button("Лавка", "shop", primary=True)
+            self._button("Перевести монеты", "form:transfer")
+            sale_items = rpg_game.action_choices(player, "sell")
+            if sale_items:
+                self._button("Предложить обмен", "form:exchange")
+                self._button("Предложить продажу", "form:sale")
+                self._picker("Продать в лавку", sale_items, "sell", row=1, game_action=True, page=page)
+            return f"**Торговля**\nМонеты: **{player['coins']}**."
         if page == "talents":
             return self._talent_page(player)
         if page == "companion":
             self._button("К герою", "home")
             if player.get("companion"):
-                return rpg_game.companion_status(player) + "\n\nОтправить спутника или забрать находки можно через `/rpg companion`."
-            return "Спутника можно выбрать через `/rpg companion adopt`. Он будет приносить материалы."
+                returns = player["companion"].get("returns_at")
+                if returns is None:
+                    self._button("Отправить за припасами", "companion_send")
+                elif returns <= time.time():
+                    self._button("Забрать припасы", "companion_collect")
+                else:
+                    self._button("Обновить", "companion")
+                return rpg_game.companion_status(player)
+            self._picker("Выбрать спутника", rpg_game.choices("companion_adopt"), "companion_adopt", row=1, game_action=True, page=page)
+            return "**Спутник**\nСпутник приносит материалы и помогает в отряде."
+        if page == "classes":
+            self._button("Назад", "details")
+            self._picker("Выбрать новый класс", {key: name for key, name in rpg_game.ROLES.items() if key != player["role"]}, "class_preview", row=1)
+            return f"**Смена класса**\nСейчас — {rpg_game.ROLES[player['role']]}. Уровень и предметы сохранятся."
+        if page.startswith("class_preview:"):
+            role = page.split(":")[1]
+            self._button("Подтвердить смену", f"class_change:{role}:{player['role']}", primary=True)
+            self._button("Отмена", "classes")
+            return f"Сменить класс с «{rpg_game.ROLES[player['role']]}» на «{rpg_game.ROLES[role]}»? Менять класс можно раз в час."
         if page == "details":
             return self._attributes_page(player)
 
-        self._button("В поход", "journey", primary=True)
-        self._button("Сумка", "pack")
-        self._button("Отряд", "party")
+        self._button("Сумка", "pack", primary=True)
+        self._button("Характеристики", "details")
+        self._button("Таланты", "talents")
+        self._button("Спутник", "companion")
         if player["hp"] < player["max_hp"] or player.get("rest"):
             self._button("Отдохнуть", "rest")
-        self._button("Ещё", "more")
         hp, _ = rpg_game.health_status(player, time.time())
         return (
             f"**{player['name']}** — {rpg_game.ROLES[player['role']]} · уровень {player['level']}\n"
@@ -144,15 +199,21 @@ class Dashboard(disnake.ui.View):
         main = rpg_game.ATTRIBUTES[rpg_game.ROLE_APPROACH[role]]
         lines.extend(("", f"Уровень открывает таланты. {main} усиливает активные умения класса."))
         self._button("К герою", "home")
+        self._button("Подготовить умение", "ability")
         return "\n".join(lines)
 
     def _attributes_page(self, player):
         self._button("К герою", "home")
+        self._button("Сменить класс", "classes")
+        self._button("Рейтинг", "ranking")
+        self._button("Как играть", "tutorial:0")
         text = rpg_game.profile(player)
         if not player["skill_points"]:
             return text
         if player.get(JOURNEY_KEY) or player.get("active_quest_id"):
             return f"{text}\nРаспределить очки можно после возвращения."
+        if player["skill_points"] > 1:
+            self._button("Вложить несколько очков", "form:train")
 
         picker = disnake.ui.StringSelect(
             placeholder="Куда вложить 1 очко?", row=1,
@@ -172,6 +233,26 @@ class Dashboard(disnake.ui.View):
         picker.callback = train
         self.add_item(picker)
         return text
+
+    def _picker(self, placeholder, labels, action, *, row, game_action=False, page=None):
+        if not labels:
+            return
+        picker = disnake.ui.StringSelect(placeholder=placeholder, row=row, options=[
+            disnake.SelectOption(label=label[:100], value=key) for key, label in labels.items()
+        ])
+
+        async def change(inter):
+            values = inter.values or []
+            if len(values) != 1 or values[0] not in labels:
+                await inter.response.send_message("Выберите вариант из списка.", ephemeral=True)
+                return
+            if game_action:
+                await self._handle(inter, page, operation=lambda player: rpg_game.act(player, action, values[0]))
+            else:
+                await self._handle(inter, f"{action}:{values[0]}")
+
+        picker.callback = change
+        self.add_item(picker)
 
     def _difficulty_picker(self):
         select = disnake.ui.StringSelect(
@@ -260,8 +341,12 @@ class Dashboard(disnake.ui.View):
         if action == "create":
             await inter.response.send_modal(CreateHero(self))
             return
+        if action.startswith("form:"):
+            await inter.response.send_modal(ActionForm(self, action.split(":")[1], self.player))
+            return
 
-        new_message = action in {"solo", "expedition", "quest", "rest", "shop"}
+        launch, _, route = action.partition(":")
+        new_message = launch in {"solo", "expedition", "quest", "rest", "shop", "group", "filter"}
         if not await defer_interaction(
             inter, inter.bot.logger, "кнопки главного экрана RPG",
             with_message=new_message, **({"ephemeral": True} if new_message else {}),
@@ -273,12 +358,16 @@ class Dashboard(disnake.ui.View):
             try:
                 if action == "solo":
                     await self.solo.open(inter, self.difficulty)
-                elif action == "expedition":
-                    await self.expedition.open(inter)
-                elif action == "quest":
-                    await self.quest.open(inter, start_new=True)
+                elif launch == "expedition":
+                    await self.expedition.open(inter, **({"route": route} if route else {}))
+                elif launch == "quest":
+                    await self.quest.open(inter, start_new=bool(route), route=route or None)
                 elif action == "shop":
                     await open_shop(inter, self.storage)
+                elif action == "group":
+                    await launch_party(inter, self.storage)
+                elif action == "filter":
+                    await open_loot_filter(inter, self.storage)
                 else:
                     await self.rest.open(inter)
             finally:
@@ -293,17 +382,33 @@ class Dashboard(disnake.ui.View):
                 notice = await self._play(operation)
             elif action.startswith("difficulty:"):
                 page, difficulty = "journey", action.split(":", 1)[1]
-            elif action == "craft":
-                page, notice = "pack", await self._play(lambda player: rpg_game.act(player, "craft", "salve"))
-            elif action == "use":
-                page, notice = "pack", await self._play(lambda player: rpg_game.act(player, "use", "salve"))
             elif action.startswith("chest:"):
                 rarity = action.split(":", 1)[1]
                 page, notice = "pack", await self._play(lambda player: rpg_game.act(player, "chest", rarity))
-            player = await self.storage.get(*self.key)
-            view = self._next(player, page, notice, difficulty)
-            await inter.edit_original_response(content=view.text, view=view, allowed_mentions=_NO_MENTIONS)
+            elif action in {"companion_send", "companion_collect", "ability"}:
+                page = "talents" if action == "ability" else "companion"
+                notice = await self._play(lambda player: rpg_game.act(player, action))
+            elif action.startswith("class_change:"):
+                _, role, old_role = action.split(":")
+
+                def change_class(player):
+                    if player["role"] != old_role:
+                        raise rpg_game.RpgError("Класс уже изменился. Выберите его заново.")
+                    return rpg_game.act(player, "class", role)
+
+                page, notice = "details", await self._play(change_class)
+            elif action == "ranking":
+                page = "details"
+                leaders = await self.storage.leaderboard(self.key[0])
+                rows = [f"{index}. **{p['name']}** — уровень {p['level']}, опыт {p['xp']}" for index, p in enumerate(leaders, 1)]
+                notice = "\n".join(["**Рейтинг героев**", *(rows or ["На сервере ещё нет персонажей."])])
+            await self._show(inter, page, notice, difficulty)
             self.stop()
+
+    async def _show(self, inter, page, notice=None, difficulty=None):
+        player = await self.storage.get(*self.key)
+        view = self._next(player, page, notice, difficulty)
+        await inter.edit_original_response(content=view.text, view=view, allowed_mentions=_NO_MENTIONS)
 
     async def _play(self, operation):
         try:
@@ -348,6 +453,6 @@ class CreateHero(disnake.ui.Modal):
             created = await dashboard.storage.create(*dashboard.key, player)
             if not created:
                 player = await dashboard.storage.get(*dashboard.key)
-            notice = "Герой готов. Нажмите «В поход»." if created else "У вас уже есть герой на этом сервере."
+            notice = "Герой готов. Откройте `/rpg world` для первого похода." if created else "У вас уже есть герой на этом сервере."
             view = dashboard._next(player, "home", notice)
         await inter.edit_original_response(content=view.text, view=view, allowed_mentions=_NO_MENTIONS)

@@ -12,7 +12,7 @@ from app.modules.rpg_game import RpgError, rest_action
 
 _BUTTON_ID = re.compile(r"rpgrest:(\d{1,20}):(\d{1,20}):([a-f0-9]{16}):(refresh|interrupt)")
 _NO_MENTIONS = disnake.AllowedMentions.none()
-_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg create`."
+_NO_CHARACTER = "Сначала создайте персонажа командой `/rpg profile` → «Создать героя»."
 
 
 class RestController:
@@ -51,7 +51,7 @@ class RestController:
             try:
                 await inter.edit_original_response(**payload)
             except disnake.NotFound:
-                await inter.followup.send("Откройте актуальный привал через `/rpg rest`.", ephemeral=True)
+                await inter.followup.send("Откройте актуальный привал через «Отдохнуть» в профиле.", ephemeral=True)
 
     async def _payload(self, key: tuple[int, int], action: str, *, expected_id: str | None = None) -> dict:
         rest_id = None
