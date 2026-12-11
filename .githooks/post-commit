@@ -1,0 +1,11 @@
+#!/bin/sh
+
+# Git запускает post-commit из корня рабочей копии.
+if ! python -X utf8 -m graphify update .; then
+    printf '%s\n' 'Не удалось обновить граф Graphify.' >&2
+fi
+
+if [ -f graphify-out/docs-vectors.npz ] &&
+   ! python -X utf8 scripts/project_index.py build; then
+    printf '%s\n' 'Не удалось обновить векторный индекс документации.' >&2
+fi

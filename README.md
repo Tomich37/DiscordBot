@@ -258,3 +258,24 @@ docker compose down
 ```bash
 python -m compileall main.py app
 ```
+
+### Индекс проекта
+
+Graphify строит граф Python-кода. Для поиска по смыслу локальная модель индексирует README, Compose, зависимости и конфигурацию GitHub Actions. Индексы и модель хранятся в `graphify-out/`, эту папку Git игнорирует.
+
+```powershell
+python -m pip install graphifyy==0.8.25
+python -m pip install --target graphify-out/tools mcp==1.26.0 fastembed==0.9.1
+python -X utf8 -m graphify update .
+python -X utf8 scripts/project_index.py build --download
+git config --local core.hooksPath .githooks
+```
+
+Выполняйте команды из корня проекта. Команда `build --download` скачивает многоязычную модель при первом запуске. Тексты и запросы обрабатываются локально. После коммитов хук обновляет граф кода и уже созданный векторный индекс. Графовые связи из документации обновляются отдельно через `/graphify --update`.
+
+Новая сессия Codex в доверенном проекте использует MCP-сервер `discord_graphify`. Эти команды также работают из обычного терминала.
+
+```powershell
+graphify query "RpgCommands" --budget 1200
+python -X utf8 scripts/project_index.py search "где описан обмен предметами"
+```
